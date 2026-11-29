@@ -799,6 +799,32 @@ test_control_exit_after_a_server_stop() {
   pass "fm-control exit on rex: a stopped server goes through the recorded-server absence proof, and refuses when it cannot prove absence"
 }
 
+test_control_exit_interrupts_a_natively_working_pi() {
+  local dir out rc sid wid bid u meta
+  dir=$(new_case control-exit-native-busy)
+  out=$(rex_env "$dir" 'fm_backend_rex_create_task fm-t1 /tmp'); read -r sid wid bid <<<"$out"
+  u=${bid#block:}
+  rex_control_task "$dir" t1 "$sid" "$wid" "$bid" unix:///fake/rex.sock
+  meta="$dir/home/state/t1.meta"
+  sed 's/^harness=claude$/harness=pi/' "$meta" >"$meta.tmp" && mv "$meta.tmp" "$meta"
+  write_process "$dir" "$bid" "{\"foreground\":{\"pid\":$DEAD_PID,\"name\":\"node\",\"path\":\"/opt/node\",\"argv0\":\"pi\"},\"ancestors\":[],\"last_exit\":null}"
+  # The task's busy record reads idle, but Pi itself reports working until
+  # interrupted.
+  local gen
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$dir/home/state" t1 --state idle --source fm-spawn --event seed)
+  printf 'busy_gen=%s\n' "$gen" >>"$meta"
+  printf '{"records":[{"state":"working","owner":{"pid":%s}}]}\n' "$DEAD_PID" >"$dir/fake/status/$u.json"
+  printf '{"records":[{"state":"idle","owner":{"pid":%s}}]}\n' "$DEAD_PID" >"$dir/fake/status-after-escape.json"
+  printf '%s\r\n' 'Operation aborted' '────────────────────' '' '────────────────────' '/tmp (main)' >"$dir/fake/capture/$u.vt"
+  touch "$dir/fake/quit-stops"
+  out=$(run_rex_control "$dir" t1 exit); rc=$?
+  expect_code 0 "$rc" "exit should interrupt a natively working pi and then stop it"$'\n'"$out"
+  assert_equals escape "$(head -1 "$dir/fake/keys")" "the interrupt comes first"
+  assert_contains "$(cat "$dir/fake/sent")" /quit "the exit command follows the interrupt"
+  assert_contains "$out" "stopped t1" "exit reports the stop"
+  pass "fm-control exit on rex: a pi that reports working is interrupted even when its busy record reads idle"
+}
+
 test_list_live_scopes_to_this_home() {
   local dir out sid bid label
   dir=$(new_case list-live)
@@ -1050,6 +1076,7 @@ test_teardown_retires_the_secondmate_session
 test_absence_recheck
 test_control_absence_verdict_reads_rex_meta
 test_control_exit_after_a_server_stop
+test_control_exit_interrupts_a_natively_working_pi
 test_list_live_scopes_to_this_home
 test_push_capability_gate
 test_push_blocked_edge_carries_kind_and_message

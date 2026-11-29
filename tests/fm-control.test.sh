@@ -196,6 +196,16 @@ case "${1:-}" in
         exit 0
       fi
     fi
+    # settle-captures holds how many captures after the interrupt still show a
+    # screen with no readable composer, for an agent that is still settling.
+    if [ -f "$D/settle-captures" ] && [ -f "$D/keys" ] && grep -qx Escape "$D/keys"; then
+      left=$(cat "$D/settle-captures")
+      if [ "$left" -gt 0 ]; then
+        printf '%s' "$((left - 1))" > "$D/settle-captures"
+        printf 'working\nworking\n'
+        exit 0
+      fi
+    fi
     if [ -f "$D/devin" ]; then devin_screen "$(cat "$D/devin")"; elif [ -f "$D/pane" ]; then cat "$D/pane"; else printf '╭────╮\n│    │\n╰────╯\n'; fi
     exit 0 ;;
   list-windows)
@@ -1013,6 +1023,22 @@ test_busy_agent_is_interrupted_before_the_exit_command() {
   pass "fm-control exit: a busy agent receives interrupt delivery before the exit command"
 }
 
+test_exit_waits_for_the_composer_to_settle_after_the_interrupt() {
+  local dir out rc gen
+  dir=$(new_case settling)
+  add_task "$dir" t1 claude
+  alive_as "$dir" claude
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$dir/home/state" t1)
+  printf 'busy_gen=%s\n' "$gen" >> "$dir/home/state/t1.meta"
+  printf 3 > "$dir/fake/settle-captures"
+  out=$(run_control "$dir" t1 exit); rc=$?
+  expect_code 0 "$rc" "exit should wait out a composer that is still settling"$'\n'"$out"
+  [ "$(keys_sent "$dir")" = "Escape" ] \
+    || fail "a settling agent should be interrupted once, got: $(keys_sent "$dir")"
+  [ "$(literals "$dir")" = "/exit" ] || fail "the exit command should follow once the composer reads empty"
+  pass "fm-control exit: waits for the composer to become readable after the interrupt"
+}
+
 exit_picker_screen() {
   printf '%s\n' \
     'Background work is running' \
@@ -1371,6 +1397,7 @@ test_missing_tmux_endpoint_refuses_rather_than_claiming_a_stop
 test_interrupt_refuses_when_no_agent_runs
 test_ambiguous_endpoint_refuses
 test_busy_agent_is_interrupted_before_the_exit_command
+test_exit_waits_for_the_composer_to_settle_after_the_interrupt
 test_idle_agent_is_not_interrupted
 test_exit_drops_meta_busy_gen_with_the_sidecar
 test_exit_refuses_an_open_background_picker

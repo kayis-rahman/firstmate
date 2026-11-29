@@ -33,8 +33,10 @@
 #              only after the first press rendered a running turn, and
 #              otherwise reports `cancel=not-running` having sent one press.
 #   exit       Stop the agent, preserving its terminal endpoint, worktree, and
-#              every uncommitted change. Interrupts first when the task reads
-#              busy, then submits the harness's exit command. Postcondition:
+#              every uncommitted change. Interrupts first when the task's busy
+#              record or the backend's native report reads busy, waits for a
+#              readable composer, then submits the harness's exit command.
+#              Postcondition:
 #              the backend's recovery-grade classifier reports the agent gone.
 #              Already-stopped is success (idempotent). An endpoint that reads
 #              `missing` (or, on Rex, `unreadable`, which is how a stopped Rex
@@ -151,7 +153,8 @@
 #   FM_CONTROL_SETTLE_WAIT       adapter acknowledgement wait after interrupt (5)
 #   FM_CONTROL_ARM_WAIT          wait for an armed interrupt's rendered proof
 #                                after the press gap (1.5)
-#   FM_CONTROL_EXIT_WAIT         alive->dead wait after the exit command (30)
+#   FM_CONTROL_EXIT_WAIT         readable-composer wait before the exit command,
+#                                and alive->dead wait after it (30)
 #   FM_CONTROL_LAUNCH_WAIT       dead->alive wait after a relaunch (90)
 #   FM_CONTROL_EXIT_RETRIES      Enter retries for the exit command (3)
 set -eu
@@ -715,7 +718,7 @@ retire_busy_incarnation() {
 # do_exit: stop the running agent, preserving endpoint and worktree. Prints
 # `already-stopped`, `endpoint-gone`, or `stopped`.
 do_exit() {
-  local state cmd hazard verdict composer_state cancel absence interrupt_result=not-needed dialog
+  local state cmd hazard verdict composer_state elapsed cancel absence interrupt_result=not-needed dialog
   require_state_verified_backend exit
   fm_control_backend_exit_supported "$BACKEND" \
     || die "task $ID runs on the $BACKEND backend, whose T3 Orchestrator V2 tools have no session stop, so 'exit' cannot stop its agent; 'interrupt' ends the running turn and teardown archives the thread"
@@ -763,9 +766,11 @@ do_exit() {
       esac
       ;;
   esac
-  # A busy agent is interrupted first before the exit command is submitted.
-  case "$(busy_verdict)" in
-    busy*)
+  # A busy agent is interrupted first before the exit command is submitted. The
+  # backend's native busy report counts too: a busy record can read idle while
+  # the agent still reports working, and a working Pi's composer reads unknown.
+  case "$(busy_verdict)/$(fm_backend_busy_state "$BACKEND" "$T")" in
+    busy*|*/busy)
       cancel=$(deliver_interrupt) || return $?
       state=$(agent_state)
       case "$state" in
@@ -787,8 +792,17 @@ do_exit() {
   fi
   : > "$FM_COMPOSER_DIALOG_SINK" \
     || die "task $ID's dialog check could not be recorded"
-  composer_state=$(fm_backend_composer_state "$BACKEND" "$T" "$LABEL" 2>/dev/null) \
-    || composer_state=unknown
+  # An agent can take a few seconds to settle after an interrupt, and its
+  # composer reads unknown until then, so wait for a readable one.
+  elapsed=0
+  while :; do
+    composer_state=$(fm_backend_composer_state "$BACKEND" "$T" "$LABEL" 2>/dev/null) \
+      || composer_state=unknown
+    [ "$composer_state" = unknown ] && [ ! -s "$FM_COMPOSER_DIALOG_SINK" ] || break
+    awk -v e="$elapsed" -v t="$EXIT_WAIT" 'BEGIN{exit !(e < t)}' || break
+    sleep "$POLL"
+    elapsed=$(awk -v e="$elapsed" -v p="$POLL" 'BEGIN{printf "%.3f", e + p}')
+  done
   # The classify that filled the sink ran in a subshell, so read the file
   # rather than a function that subshell sourced.
   if [ -s "${FM_COMPOSER_DIALOG_SINK:-}" ]; then

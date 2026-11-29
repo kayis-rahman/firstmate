@@ -17,6 +17,8 @@
 # (a close that leaves the block alive), and `do-fail` (`do` exits 3 before
 # subscribing). Per-block canned reads live in fake/process/<uuid>.json,
 # fake/status/<uuid>.json, fake/capture/<uuid>.txt and fake/capture/<uuid>.vt.
+# A `status-after-escape.json` replaces a block's status once Escape reaches it,
+# and a `quit-stops` marker makes a sent `/quit` end the block's canned process.
 # `do` stands in for the bounded event reader: it prints "@subscribed", then
 # replays fake/events (a `sleep N` line pauses), and exits 0.
 #
@@ -204,11 +206,15 @@ case "$cmd:$sub" in
     has_block "$sid" "$bid" || notfound "block"
     [ -n "$p0" ] || exit 2
     printf '%s\n' "$p0" >>"$D/sent"
+    [ ! -f "$D/quit-stops" ] || [ "$p0" != /quit ] || rm -f "$D/process/${bid#block:}.json"
     [ ! -f "$D/agent-on-send" ] || printf '%s\n' "$bid" >> "$D/agent-blocks" ;;
   send-key:)
     has_block "$sid" "$bid" || notfound "block"
     case "$p0" in enter|escape|tab|ctrl+c|ctrl+u) ;; *) exit 2 ;; esac
-    printf '%s\n' "$p0" >>"$D/keys" ;;
+    printf '%s\n' "$p0" >>"$D/keys"
+    if [ "$p0" = escape ] && [ -f "$D/status-after-escape.json" ]; then
+      cp "$D/status-after-escape.json" "$D/status/${bid#block:}.json"
+    fi ;;
   do:)
     has_session "$sid" || notfound "session"
     [ ! -f "$D/do-fail" ] || exit 3
