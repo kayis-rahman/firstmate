@@ -162,6 +162,21 @@ In primary and secondmate homes, watcher commands are classified by the shared a
 Supervision continuity uses synchronous Stop-hook parking via `bin/fm-turnend-guard-agy.sh`, running `bin/fm-watch-arm.sh` (or the supervision host) which waits under the 28800s hook timeout until woken by an incoming event (bounded only when the optional `FM_AGY_PARK_TIMEOUT` is set) and falls back to bounded repair nagging via `bin/fm-turnend-guard.sh --agy`.
 Session lock verification recognizes `agy` process ancestry via `bin/fm-session-lock-lib.sh`.
 
+## Non-default account `HOME`: file-based token storage and command shells
+
+Measured on macOS on 2026-11-29 with agy 1.5.15 and a second account `HOME` that has no keychain.
+With `SSH_CONNECTION=fm-file-token`, `agy --log-file` recorded `Using file-based token storage because SSH session detected`.
+agy ran its command tool as `zsh -c` with its own environment, so the marker reached that shell.
+With the worker launch prefix's `ZDOTDIR=bin/agy-zdotdir`, the same command printed:
+
+```
+$ agy -p "<run: printf 'ssh=%s\n' \"\${SSH_CONNECTION-unset}\">" --model claude-sonnet-5-5-low --dangerously-skip-permissions
+ssh=unset
+```
+
+`BASH_ENV` is not a usable scrub: Homebrew's `agy` is a bash wrapper, which would read it before starting agy.
+A bash command shell was not measured.
+
 ## What is still unproven
 
 The unauthenticated failure mode was never observed; this host's agy runs signed in, so any auth prompt is a fail-loud credential blocker, not a handled dialog.

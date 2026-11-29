@@ -9,7 +9,8 @@
 #   HOME=<root> quota-axi --provider agy --json
 # where <root> is the entry's own HOME directory, or the caller's HOME for
 # `ordinary`. QUOTA_AXI_SNAPSHOT is removed from each read so a fixture for one
-# account cannot answer for all.
+# account cannot answer for all. A non-default HOME also gets the agy file-token
+# assignment (bin/fm-worker-account-lib.sh).
 #
 # Output (stdout, TOON-style block), one or more lines per declared entry in
 # file order:

@@ -89,7 +89,7 @@ SH
   cat > "$fakebin/agy" <<SH
 #!/usr/bin/env bash
 if [ "\${1:-}" = models ]; then
-  printf '%s\n' "\${HOME-unset}" >> '$dir/agy-checks'
+  printf '%s\n' "\${HOME-unset} ssh=\${SSH_CONNECTION-unset}" >> '$dir/agy-checks'
   if [ -f "\$HOME/.agy-signed-in" ]; then
     printf 'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n'
     exit 0
@@ -99,7 +99,11 @@ if [ "\${1:-}" = models ]; then
 fi
 {
   printf 'HOME=%s\n' "\${HOME-unset}"
+  printf 'SSH_CONNECTION=%s\n' "\${SSH_CONNECTION-unset}"
   printf 'ARGS=%s\n' "\$*"
+  # The real agy runs each worker command in a zsh child of its own.
+  ! command -v zsh >/dev/null 2>&1 ||
+    zsh -c 'printf "TOOL_SSH_CONNECTION=%s\n" "\${SSH_CONNECTION-unset}"; printf "TOOL_ZSHENV=%s\n" "\${AGY_TEST_ZSHENV-unset}"'
 } > '$dir/agy-worker'
 SH
   chmod +x "$fakebin/agy"
@@ -715,15 +719,35 @@ test_agy_account_list_launches_and_trusts_under_selected_home() {
   expect_code 0 "$rc" "an agy spawn naming a declared, signed-in account should succeed: $out"
   assert_contains "$out" "account=$CASE/second" "the spawn line should name the chosen agy account"
   assert_grep "account=$CASE/second" "$HOME_DIR/state/$id.meta" "the task record should carry the chosen agy account"
-  assert_grep "$CASE/second" "$CASE/agy-checks" "agy models/sign-in check should run under the chosen HOME"
+  assert_grep "$CASE/second ssh=fm-file-token" "$CASE/agy-checks" "agy models/sign-in check should run under the chosen HOME"
+  assert_no_grep "ssh=unset" "$CASE/agy-checks" "every agy probe of a non-default account needs file-based token storage"
   assert_no_grep "$CASE/first" "$CASE/agy-checks" "the other declared agy account must not be checked"
   assert_contains "$(cat "$CASE/second/.gemini/antigravity-cli/settings.json" 2>/dev/null)" "$WT" \
     "workspace trust should be registered in the chosen agy account's HOME"
   assert_absent "$CASE/first/.gemini/antigravity-cli/settings.json" "the other agy account must not be touched"
   assert_absent "$HOME_DIR/user-home/.gemini/antigravity-cli/settings.json" "the caller's global HOME must not be written"
+  printf 'AGY_TEST_ZSHENV=loaded\n' > "$CASE/second/.zshenv"
   run_pane
   assert_grep "HOME=$CASE/second" "$CASE/agy-worker" "the agy worker should run under the chosen HOME"
+  assert_grep "SSH_CONNECTION=fm-file-token" "$CASE/agy-worker" "the agy worker should use file-based token storage"
+  if command -v zsh >/dev/null 2>&1; then
+    assert_grep "TOOL_SSH_CONNECTION=unset" "$CASE/agy-worker" "the worker's command shells must not look like an SSH session"
+    assert_grep "TOOL_ZSHENV=loaded" "$CASE/agy-worker" "the account's own .zshenv should still load"
+  fi
   pass "config/agy-accounts: --account applies to agy models, trust pre-registration, launch HOME, and metadata"
+}
+
+test_agy_ordinary_account_gets_no_ssh_marker() {
+  local out rc id=acct-agy-ordinary
+  new_case agy-ordinary agy
+  signed_in_agy_root "$HOME_DIR/user-home"
+  printf 'ordinary\n' > "$HOME_DIR/config/agy-accounts"
+  out=$(HOME="$HOME_DIR/user-home" FM_FAKE_AGY_BUSY=1 spawn_ship "$id" --model gemini-4-hydrogen-medium --account ordinary); rc=$?
+  expect_code 0 "$rc" "an agy spawn on the ordinary account should succeed: $out"
+  assert_not_contains "$(cat "$CASE/launch.log")" "fm-file-token" "the default account launch must stay unchanged"
+  run_pane
+  assert_grep "SSH_CONNECTION=unset" "$CASE/agy-worker" "the default agy account must not look like an SSH session"
+  pass "the ordinary agy account launches without the file-token marker"
 }
 
 test_agy_account_list_refusals() {
@@ -876,6 +900,7 @@ test_account_list_launches_the_named_entry
 test_account_list_refusals
 test_account_list_secondmate_needs_its_own_pin
 test_agy_account_list_launches_and_trusts_under_selected_home
+test_agy_ordinary_account_gets_no_ssh_marker
 test_agy_account_list_refusals
 test_no_codex_account_list_keeps_today
 test_codex_account_list_launches_the_named_entry

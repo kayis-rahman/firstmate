@@ -75,6 +75,13 @@
 # so a Codex or agy secondmate's agent launches exactly as it would without the list.
 # Codex's sign-in check is `codex login status`, which exits 0 only when the
 # selected CODEX_HOME holds a login and ignores environment credentials.
+#
+# A non-default agy HOME has no macOS keychain, and agy then raises a "keychain
+# cannot be found" box. agy uses file-based token storage when it detects an SSH
+# session (any non-empty SSH_CONNECTION), so every agy run or quota probe under
+# such a HOME carries one (fm_worker_account_agy_env). agy hands its environment
+# to the `zsh -c` shells that run a worker's commands, so the worker launch also
+# points ZDOTDIR at bin/agy-zdotdir, whose .zshenv drops the marker there.
 
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-timeout-lib.sh"
@@ -101,6 +108,13 @@ fm_worker_account_root_var() {
   agy) printf '%s\n' HOME ;;
   *) return 1 ;;
   esac
+}
+
+# fm_worker_account_agy_env <root>
+# Prints the environment assignment an agy process under that HOME needs, or
+# nothing for the default account (an empty root or the caller's own HOME).
+fm_worker_account_agy_env() {
+  [ -z "$1" ] || [ "$1" = "${HOME:-}" ] || printf '%s\n' SSH_CONNECTION=fm-file-token
 }
 
 # fm_worker_account_list_file <harness>
@@ -376,9 +390,10 @@ fm_worker_account_check() {
     return 1
     ;;
   agy)
-    local agy_home=$root
+    local agy_home=$root agy_env
     [ -n "$agy_home" ] || agy_home=${HOME:-}
-    clean=(env -i "HOME=$agy_home" "PATH=${PATH:-}")
+    agy_env=$(fm_worker_account_agy_env "$root")
+    clean=(env -i "HOME=$agy_home" "PATH=${PATH:-}" ${agy_env:+"$agy_env"})
     for name in TMPDIR USER LOGNAME; do
       [ -z "${!name:-}" ] || clean+=("$name=${!name}")
     done
@@ -388,7 +403,7 @@ fm_worker_account_check() {
     fi
     if printf '%s' "$out" | grep -qi 'sign in'; then
       if [ -n "$root" ]; then
-        echo "error: $setting pins agy workers to $root, which is not signed in (agy models); sign in with HOME=$root agy, or change the list" >&2
+        echo "error: $setting pins agy workers to $root, which is not signed in (agy models); sign in with HOME=$root${agy_env:+ $agy_env} agy, or change the list" >&2
       else
         echo "error: $setting pins agy workers to the ordinary account, which is not signed in (agy models); sign in with agy, or change the list" >&2
       fi

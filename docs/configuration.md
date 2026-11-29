@@ -1938,6 +1938,11 @@ The named entry is checked before anything launches: its directory must exist an
 The selected `HOME` applies to every `agy` invocation for that worker (the `agy models` check, workspace trust pre-registration in `bin/fm-agy-trust.sh`, and the worker launch command), without changing the captain's global `HOME` for anything else.
 The spawn line and the task record carry the entry as `account=`.
 
+A non-default `HOME` has no macOS keychain, so Firstmate gives every `agy` run and quota probe under it a non-empty `SSH_CONNECTION`, which makes `agy` use file-based token storage instead of raising a "keychain cannot be found" box.
+Sign such an account in the same way: `HOME=<root> SSH_CONNECTION=fm-file-token agy`.
+The `ordinary` account is unchanged.
+The worker's `zsh` command shells drop that marker through `bin/agy-zdotdir/.zshenv`; command shells of another kind keep it, and `agy` or `quota-axi` run by hand from a worker's `zsh` command shell needs it set again.
+
 A relaunch or recovery of that task keeps its recorded account, re-checking that it is still declared and usable before the running worker stops.
 To move a task to another declared account, relaunch it explicitly with `bin/fm-control.sh <id> relaunch --account <entry> --note <text>`.
 A task with no recorded account, or one whose account is no longer declared, refuses a plain relaunch and needs that explicit `--account`.

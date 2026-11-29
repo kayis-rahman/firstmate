@@ -11,6 +11,7 @@
 #   <VAR>=<root> quota-axi --provider <harness> [--profile-only] --json
 # where <VAR> is CLAUDE_CONFIG_DIR, CODEX_HOME, or HOME and <root> is the
 # entry's own directory, or ~/.claude, ~/.codex, or $HOME for `ordinary`.
+# A non-default agy HOME also gets fm_worker_account_agy_env's assignment.
 #
 # FM_ACCOUNT_QUOTA_SECONDS bounds each read (default 60); per-harness
 # FM_CLAUDE_ACCOUNT_QUOTA_SECONDS and FM_AGY_ACCOUNT_QUOTA_SECONDS are honored
@@ -22,7 +23,7 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-quota-axi-lib.sh"
 
 fm_account_quota_report() {
-  local harness=$1 config=$2 model=$3 file var listed work entry root error rc=0 seconds=60
+  local harness=$1 config=$2 model=$3 file var listed work entry root agy_env error rc=0 seconds=60
   local -a quota_args
   [ "$harness" != claude ] || seconds=${FM_CLAUDE_ACCOUNT_QUOTA_SECONDS:-60}
   [ "$harness" != agy ] || seconds=${FM_AGY_ACCOUNT_QUOTA_SECONDS:-60}
@@ -63,8 +64,10 @@ fm_account_quota_report() {
         root="${HOME:?HOME is required to measure the ordinary account}/.$harness"
       fi
     fi
+    agy_env=
+    [ "$harness" != agy ] || agy_env=$(fm_worker_account_agy_env "$root")
     error=
-    if fm_run_timed "$seconds" env -u QUOTA_AXI_SNAPSHOT "$var=$root" \
+    if fm_run_timed "$seconds" env -u QUOTA_AXI_SNAPSHOT "$var=$root" ${agy_env:+"$agy_env"} \
         quota-axi "${quota_args[@]}" > "$work/snapshot.json" 2>/dev/null </dev/null; then
       fm_quota_json_valid < "$work/snapshot.json" || error="quota-axi returned an invalid snapshot"
     elif ! fm_quota_json_valid < "$work/snapshot.json"; then

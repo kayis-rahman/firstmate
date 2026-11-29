@@ -18,6 +18,7 @@ new_case() {
   cat > "$FAKEBIN/quota-axi" <<SH
 #!/usr/bin/env bash
 printf '%s %s %s\n' "\${HOME-unset}" "\${QUOTA_AXI_SNAPSHOT-unset}" "\$*" >> '$CASE/reads'
+printf '%s %s\n' "\${HOME-unset}" "\${SSH_CONNECTION-unset}" >> '$CASE/ssh'
 [ -f "\$HOME/quota.json" ] || exit 1
 cat "\$HOME/quota.json"
 [ ! -f "\$HOME/exit-1" ] || exit 1
@@ -63,6 +64,7 @@ test_two_accounts_print_their_own_rows() {
   assert_not_contains "$out" "--account" "the tool must not print a chosen account"
   assert_grep "$CASE/a unset --provider agy --json" "$CASE/reads" "account a should be read in isolation under its own HOME"
   assert_grep "$CASE/b unset --provider agy --json" "$CASE/reads" "account b should be read in isolation under its own HOME"
+  assert_grep "$CASE/a fm-file-token" "$CASE/ssh" "a non-default account probe should use file-based token storage"
   pass "each declared agy account prints its own quota row, read under its own HOME"
 }
 
@@ -74,6 +76,7 @@ test_ordinary_is_measured_from_caller_home() {
   out=$(run_tool)
   assert_contains "$out" "row: ordinary  root=$CASE/user-home  scope=all_models  status=known  remaining=65%  spendPriority=0.4" "ordinary should be measured from caller HOME"
   assert_grep "$CASE/user-home unset --provider agy --json" "$CASE/reads" "ordinary should be read from caller HOME"
+  assert_grep "$CASE/user-home unset" "$CASE/ssh" "the default account probe must not look like an SSH session"
   pass "ordinary is measured from the caller HOME"
 }
 

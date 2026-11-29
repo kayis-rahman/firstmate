@@ -2819,9 +2819,10 @@ omp_model_validate() { # <omp-bin> <model> [<profile>]
 # unreachable listing establishes nothing (harness-adapters
 # model-and-effort.md) and launches unvalidated with a notice.
 agy_model_validate() {  # <agy-bin> <model> [<account-home>]
-  local bin=$1 model=$2 account_home=${3:-} listing rc=0 bound=${FM_AGY_MODELS_TIMEOUT:-15}
+  local bin=$1 model=$2 account_home=${3:-} listing rc=0 bound=${FM_AGY_MODELS_TIMEOUT:-15} account_env
   local -a cmd=("$bin" models)
-  [ -z "$account_home" ] || cmd=(env "HOME=$account_home" "$bin" models)
+  account_env=$(fm_worker_account_agy_env "$account_home")
+  [ -z "$account_home" ] || cmd=(env "HOME=$account_home" ${account_env:+"$account_env"} "$bin" models)
   case "$bound" in ''|*[!0-9]*|0*) bound=15 ;; esac
   [ -n "$model" ] && [ "$model" != default ] || return 0
   listing=$(fm_run_timed "$bound" "${cmd[@]}" 2>/dev/null < /dev/null) || rc=$?
@@ -7882,6 +7883,11 @@ if [ -n "$WORKER_ACCOUNT" ]; then
     LAUNCH="PI_CODING_AGENT_DIR=$(shell_quote "$WORKER_ACCOUNT_ROOT") $LAUNCH"
     ;;
   agy)
+    # These prefix assignments reach only the agy process, never the pane shell.
+    # A real SSH_CONNECTION is kept; see fm-worker-account-lib.sh for the marker.
+    if [ -n "$(fm_worker_account_agy_env "$WORKER_ACCOUNT_ROOT")" ]; then
+      LAUNCH="SSH_CONNECTION=\"\${SSH_CONNECTION:-fm-file-token}\" FM_AGY_ZDOTDIR=\"\${ZDOTDIR-}\" ZDOTDIR=$(shell_quote "$FM_ROOT/bin/agy-zdotdir") $LAUNCH"
+    fi
     [ -z "$WORKER_ACCOUNT_ROOT" ] || LAUNCH="HOME=$(shell_quote "$WORKER_ACCOUNT_ROOT") $LAUNCH"
     ;;
   esac
