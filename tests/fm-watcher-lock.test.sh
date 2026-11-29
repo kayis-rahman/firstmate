@@ -610,6 +610,47 @@ SH
   pass "dead steal owner is reclaimed once without a nested steal marker"
 }
 
+# Leave a link lock whose owner directory has vanished with no reaper
+# tombstone, aged past the mid-acquire window.
+leave_ownerless_link_lock() {  # <lock>
+  ln -s "$1.owner.vanished" "$1" || fail "could not plant an ownerless link lock"
+  touch -h -t 202001010000 "$1"
+}
+
+test_lock_reclaims_ownerless_link_locks() {
+  local dir state lockdir rc marker
+  dir=$(make_case lock-ownerless-link)
+  state="$dir/state"
+  lockdir="$state/.contend.lock"
+  # Both the lock and its steal mutex dangle, so neither can clear the other.
+  leave_ownerless_link_lock "$lockdir"
+  leave_ownerless_link_lock "$lockdir.steal"
+
+  rc=0
+  FM_STATE_OVERRIDE="$state" bash -c '
+    . "$1"
+    fm_lock_try_acquire "$2" || exit 8
+    [ "$(cat "$2/pid" 2>/dev/null)" = "${BASHPID:-$$}" ] || exit 9
+    fm_lock_release "$2"
+  ' _ "$LIB" "$lockdir" || rc=$?
+  [ "$rc" -eq 0 ] || fail "ownerless link locks stayed unreclaimable (rc=$rc)"
+  for marker in "$lockdir" "$lockdir.steal"; do
+    [ ! -e "$marker" ] && [ ! -L "$marker" ] || fail "ownerless link remained: $marker"
+  done
+  for marker in "$lockdir".*owner.*; do
+    [ ! -e "$marker" ] || fail "reclaiming an ownerless link left an owner behind: $marker"
+  done
+
+  ln -s "$lockdir.owner.vanished" "$lockdir"
+  rc=0
+  FM_STATE_OVERRIDE="$state" FM_LOCK_STALE_AFTER=600 bash -c '
+    . "$1"
+    ! fm_lock_try_acquire "$2"
+  ' _ "$LIB" "$lockdir" || rc=$?
+  [ "$rc" -eq 0 ] || fail "a fresh ownerless link was reclaimed inside the mid-acquire window"
+  pass "an aged link lock with no owner directory and no reaper is reclaimed"
+}
+
 test_lock_recovers_dead_nested_steal_chain() {
   local dir state lockdir rc marker
   dir=$(make_case lock-dead-nested-steal-chain)
@@ -770,13 +811,16 @@ test_lock_steal_reap_cannot_remove_successor() {
   if [ "$shape" = directory ]; then
     mkdir "$steal"
     trigger=./watcher-path
+  elif [ "$shape" = ownerless ]; then
+    leave_ownerless_link_lock "$steal"
+    trigger=$steal
   else
     leave_dead_link_locks "$state" "$steal"
     trigger=$steal
   fi
   # The killed fixture owner may have its PID reused during a loaded serial
   # shard. Pin a verified-dead PID so the race exercises reaping, not liveness.
-  printf '%s\n' "$(dead_pid)" > "$steal/pid"
+  [ "$shape" = ownerless ] || printf '%s\n' "$(dead_pid)" > "$steal/pid"
   cat > "$fakebin/rm" <<'SH'
 #!/usr/bin/env bash
 last=
@@ -824,6 +868,10 @@ SH
 
 test_lock_directory_reap_cannot_remove_successor() {
   test_lock_steal_reap_cannot_remove_successor directory
+}
+
+test_lock_ownerless_reap_cannot_remove_successor() {
+  test_lock_steal_reap_cannot_remove_successor ownerless
 }
 
 test_lock_stale_steal_single_winner_under_concurrency() {
@@ -2825,9 +2873,11 @@ test_lock_single_winner_under_concurrency
 test_lock_steals_dead_pid_lock
 test_lock_stale_steal_single_winner_under_concurrency
 test_lock_reclaims_dead_steal_owner_without_nested_markers
+test_lock_reclaims_ownerless_link_locks
 test_lock_recovers_dead_nested_steal_chain
 test_lock_steal_reap_cannot_remove_successor
 test_lock_directory_reap_cannot_remove_successor
+test_lock_ownerless_reap_cannot_remove_successor
 test_lock_reclaims_self_held_steal_mutex
 test_lock_resumes_own_interrupted_steal_reap
 test_lock_live_steal_mutex_is_not_reclaimed

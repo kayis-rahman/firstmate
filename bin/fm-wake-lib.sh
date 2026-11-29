@@ -1497,8 +1497,11 @@ fm_recovery_marker_handover_restore() {  # <marker> <snapshot-token> <snapshot-s
 # than the dead holder's pid-start inside the directory. Hex keeps the same
 # start-time identity portable in filenames. Legacy names and unavailable
 # probes keep the PID-only answer; only a proven mismatch permits takeover.
+# A link whose owner directory vanished with no tombstone has nothing to rename,
+# so recreating that directory (mkdir is exclusive) elects its one reaper, which
+# then applies the ordinary stale-owner checks.
 fm_lock_reap_dead_link() {
-  local lockdir=$1 owner pid token tomb current reaper recorded start
+  local lockdir=$1 owner pid token tomb current reaper recorded start made=
   if [ -d "$lockdir" ] && [ ! -L "$lockdir" ]; then
     fm_lock_remove_path "$lockdir" stale
     return
@@ -1506,12 +1509,8 @@ fm_lock_reap_dead_link() {
   [ -L "$lockdir" ] || return 1
   owner=$(fm_lock_link_owner "$lockdir" 2>/dev/null) || return 1
   fm_current_pid current || return 1
-  if [ -d "$owner" ]; then
-    pid=$(cat "$owner/pid" 2>/dev/null || true)
-    fm_lock_recheck_stale_owner "$lockdir" "$owner" "$pid" || return 1
-    token=$owner
-  else
-    token=
+  token=
+  if [ ! -d "$owner" ]; then
     for tomb in "$owner".reaped.*; do
       [ -d "$tomb" ] || continue
       reaper=${tomb##*.reaped.}
@@ -1529,7 +1528,23 @@ fm_lock_reap_dead_link() {
       fi
       token=$tomb
     done
-    [ -n "$token" ] || return 1
+    if [ -z "$token" ]; then
+      (umask 077; mkdir "$owner") 2>/dev/null || return 1
+      made=1
+      # A reaper that won between the scan above and this mkdir still holds its
+      # tombstone while the link stands.
+      for tomb in "$owner".reaped.*; do
+        [ ! -d "$tomb" ] || { rmdir "$owner" 2>/dev/null; return 1; }
+      done
+    fi
+  fi
+  if [ -z "$token" ]; then
+    pid=$(cat "$owner/pid" 2>/dev/null || true)
+    if ! fm_lock_recheck_stale_owner "$lockdir" "$owner" "$pid"; then
+      [ -z "$made" ] || rmdir "$owner" 2>/dev/null
+      return 1
+    fi
+    token=$owner
   fi
   tomb="$owner.reaped.$current"
   start=$(fm_pid_start_time "$current" 2>/dev/null || true)
