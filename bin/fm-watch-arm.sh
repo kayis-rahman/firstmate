@@ -94,7 +94,9 @@
 # arm would, and otherwise this arm owns a fresh cycle as a plain arm does.
 # Recovery restoration follows docs/watcher-continuity.md "Generation reuse";
 # an unconfirmed stop leaves downtime for the fresh cycle's recovery check.
-# Any other watcher, or one that outlives the stop,
+# It waits for the stopped watcher up to the launch confirmation window
+# (FM_ARM_CONFIRM_TIMEOUT): a busy poll holds the stop until its current step
+# returns. Any other watcher, or one that outlives that wait,
 # is attached to exactly as a plain arm attaches.
 #
 # --stop: the same home-scoped stop without re-arming, for an owner that ends
@@ -663,17 +665,19 @@ fi
 # 1 when it was not stopped (its handover state was unreadable, or it outlived
 # the stop), which leaves it to the plain attach below.
 take_over_cycle() {  # <watcher-pid> <identity>
-  local pid=$1 i owner_signal
+  local pid=$1 i deadline owner_signal
   cycle_begin "$pid" attached "$2"
   fm_recovery_marker_handover_snapshot "$STATE/.watcher-down" || return 1
   if attached_holder_live "$pid"; then
     kill -TERM "$pid" 2>/dev/null || true
+    # A busy poll holds the TERM until its current step returns. Giving up
+    # early leaves that late exit as downtime nobody restores, which the next
+    # cycle resurfaces to main with nothing queued, at every park.
+    deadline=$((SECONDS + CONFIRM_TIMEOUT))
+    while fm_pid_alive "$pid" && [ "$SECONDS" -lt "$deadline" ]; do
+      sleep 0.1
+    done
   fi
-  i=0
-  while [ "$i" -lt 50 ] && fm_pid_alive "$pid"; do
-    sleep 0.1
-    i=$((i + 1))
-  done
   if fm_pid_alive "$pid"; then
     return 1
   fi

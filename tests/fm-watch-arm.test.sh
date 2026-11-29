@@ -21,6 +21,9 @@ WATCH_ARM="$ROOT/bin/fm-watch-arm.sh"
 DRAIN="$ROOT/bin/fm-wake-drain.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-watch-arm-tests)
+# Procevent claims are machine-global by default; a reconcile here would wait on
+# locks other homes left behind.
+export FM_PROCEVENT_CLAIM_ROOT="$TMP_ROOT/procevent-claims"
 
 # A re-arm does real work before and during its first poll: it steals the dead
 # watcher's lock, publishes and announces the downtime marker, then surfaces the
@@ -1393,6 +1396,67 @@ test_take_over_confirms_a_watcher_stopped_inside_its_event_wait() {
   pass "watch-arm: --take-over of a watcher inside its herdr event wait confirms the stop and resurfaces nothing"
 }
 
+# A busy poll holds the TERM until its current step returns, here one read of the
+# watcher's own lock inside a command substitution. A take-over must wait that
+# out and confirm its stop. Giving up early left the late exit as downtime nobody
+# restored, which the next cycle passed to main with nothing queued, and the
+# successor that hand-back left was taken over the same way: a loop.
+test_take_over_waits_out_a_watcher_busy_when_stopped() {
+  local dir state fakebin armout owner watcher acknowledged real_cat i
+  dir=$(make_case take-over-busy-poll)
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  armout="$dir/arm.out"
+  real_cat=$(command -v cat)
+  cat > "$fakebin/cat" <<SH
+#!/usr/bin/env bash
+if [ "\$*" = "$state/.watch.lock/pid" ] && [ -e "$dir/hold-once" ] \\
+  && ps -o command= -p "\$PPID" | grep -q '/fm-watch\\.sh' \\
+  && mv "$dir/hold-once" "$dir/held" 2>/dev/null; then
+  sleep 15
+fi
+exec "$real_cat" "\$@"
+SH
+  chmod +x "$fakebin/cat"
+  start_rearm_arm "$dir" "$state" "$fakebin" "$dir/owner.out" "$$"
+  owner=$ARM_PID
+  watcher=$(cat "$state/.watch.lock/pid")
+  append_wake "$state" signal take-over "signal: fixture handled by main"
+  ack_wakes "$state" >/dev/null || fail "fixture: main could not acknowledge the handled wake"
+  acknowledged=$(cat "$state/.watcher-down")
+  case "$acknowledged" in acked:*) ;; *) fail "fixture: the episode was not acknowledged: $acknowledged" ;; esac
+  : > "$dir/hold-once"
+  i=0
+  while [ "$i" -lt 600 ] && [ ! -e "$dir/held" ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  [ -e "$dir/held" ] || fail "fixture: the watcher never entered the held step"
+  PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    FM_ARM_CONFIRM_TIMEOUT="$REARM_CONFIRM_SECONDS" "$WATCH_ARM" --take-over "$owner" > "$armout" &
+  ARM_PID=$!
+  i=0
+  while [ "$i" -lt "$REARM_REPORT_POLLS" ] && ! grep -qE '^watcher: (started|attached) pid=' "$armout" 2>/dev/null; do
+    is_live_non_zombie "$ARM_PID" || break
+    sleep 0.05
+    i=$((i + 1))
+  done
+  grep -q '^watcher: started pid=' "$armout" \
+    || fail "the take-over gave up on a busy watcher instead of owning a fresh cycle: $(cat "$armout")"
+  ! is_live_non_zombie "$watcher" || fail "the take-over left the watcher it stopped running"
+  grep -q "^arm_pid=$ARM_PID	watcher_pid=$watcher	.*reason=taken-over	" "$state/.watch-cycle-exits.log" \
+    || fail "the take-over did not confirm its stop: $(cat "$state/.watch-cycle-exits.log")"
+  [ "$(cat "$state/.watcher-down")" = "$acknowledged" ] \
+    || fail "the take-over reopened an acknowledged episode: $(cat "$state/.watcher-down")"
+  sleep 3
+  is_live_non_zombie "$ARM_PID" || fail "the fresh cycle closed with no new work: $(cat "$armout")"
+  kill -TERM "$ARM_PID" 2>/dev/null || true
+  wait_for_exit "$ARM_PID" 50 >/dev/null 2>&1 || true
+  wait_for_exit "$owner" 50 >/dev/null 2>&1 || true
+  pass "watch-arm: --take-over waits out a watcher busy when stopped and resurfaces nothing"
+}
+
 # Pause just after handover releases its snapshot locks, then fail the old
 # watcher's secondmate tick write so it exits through cleanup before TERM lands.
 # The ledger and recovery wake are public output contracts, not source probes.
@@ -1998,4 +2062,5 @@ test_take_over_attaches_to_a_cycle_the_named_arm_does_not_own
 test_take_over_owns_a_fresh_cycle_and_keeps_queued_work_surfacing
 test_take_over_preserves_downtime_from_watcher_self_exit
 test_take_over_confirms_a_watcher_stopped_inside_its_event_wait
+test_take_over_waits_out_a_watcher_busy_when_stopped
 test_opencode_arm_plugin_decides_with_the_shared_predicate
