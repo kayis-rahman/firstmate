@@ -59,6 +59,7 @@ Each picked helper passed its full `tests/` suite in both default shell mode and
 | bin/fm-branch-report.sh | 160 | executed | helper | shell |
 | bin/fm-brief-heading-lib.sh | 95 | sourced | library | shell |
 | bin/fm-brief.sh | 864 | executed | core-lifecycle | shell |
+| bin/fm-browser-booking.sh | 271 | executed | helper | shell |
 | bin/fm-busy-event.sh | 422 | executed | helper | shell |
 | bin/fm-busy-lib.sh | 1344 | sourced | library | shell |
 | bin/fm-capacity.sh | 1392 | executed | helper | shell |

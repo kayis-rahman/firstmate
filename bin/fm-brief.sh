@@ -705,6 +705,11 @@ IFS= read -r -d '' SHARED_BROWSER_RULE <<'EOF' || true
    required, start it in its own process group and kill that group from an EXIT trap.
 EOF
 SHARED_BROWSER_RULE=${SHARED_BROWSER_RULE%$'\n'}
+SHARED_BROWSER_RULE+="
+   A named browser profile is shared by every task on this machine. Before driving one, run
+   \`'$FM_ROOT/bin/fm-browser-booking.sh' request <profile>\` and drive it only after that
+   command reports it granted (it completes when the profile is yours, so run it in the
+   background if it may wait). Run the same script with \`release <profile>\` as soon as you finish."
 
 if [ -n "$BASE_BRANCH" ]; then
   SETUP_BASE="You are in a disposable git worktree of $REPO, at a detached HEAD on a clean copy of its base branch.
