@@ -168,6 +168,12 @@
 #                          background record-hygiene scan found a new set of
 #                          RECORD_HYGIENE findings (fm-record-hygiene-lib.sh);
 #                          an unchanged set does not wake again
+#   check: disk low: <mounts>
+#                          with config/disk-thresholds present, a mount first
+#                          dropped under its threshold (bin/fm-hygiene.sh
+#                          alarms, checked at most every 60 s); it warns again
+#                          only after that mount has been clear of the
+#                          threshold by the alarms margin
 #   check: rejected unauthenticated state checks: <paths>
 #                          unsafe state checks were refused without execution
 #   check: rejected unauthenticated PR poll retirement receipts: <paths>
@@ -4344,6 +4350,27 @@ lane_capacity_publish_detached() {
   LANE_CAPACITY_PID=$!
 }
 
+# Opt-in early disk warning. state/.disk-warned lists the mounts already warned
+# about; the wake is queued before a mount is recorded there. Warns only:
+# nothing is stopped or deleted, and holding new spawns is fm-capacity.sh's.
+disk_warning_tick() {
+  local out kind mount text warned fresh='' keep=''
+  out=$(fm_run_timed 10 env FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$SCRIPT_DIR/fm-hygiene.sh" alarms 2>/dev/null) || return 0
+  warned=$(cat "$STATE/.disk-warned" 2>/dev/null || true)
+  while IFS=$'\t' read -r kind mount text; do
+    [ -n "$mount" ] || continue
+    if ! printf '%s\n' "$warned" | grep -Fxq -- "$mount"; then
+      [ "$kind" = low ] || continue
+      fresh="${fresh:+$fresh; }$text"
+    fi
+    keep="$keep$mount"$'\n'
+  done <<< "$out"
+  [ -z "$fresh" ] || fm_wake_append check disk-low "check: disk low: $fresh" || exit 1
+  printf '%s' "$keep" > "$STATE/.disk-warned"
+  [ -z "$fresh" ] || wake "check: disk low: $fresh"
+}
+
 [ -e "$STATE/.last-heartbeat" ] || touch "$STATE/.last-heartbeat"
 
 # A merged poll may have queued its terminal wake and then lost the process
@@ -4492,6 +4519,11 @@ while :; do
   # Opt-in lane capacity facts: off costs one file test.
   if [ -e "$CONFIG/lane-capacity" ] && [ "$(age_of "$STATE/lane-capacity.json")" -ge 30 ]; then
     lane_capacity_publish_detached
+  fi
+
+  if [ -e "$CONFIG/disk-thresholds" ] && [ "$(age_of "$STATE/.disk-checked")" -ge 60 ]; then
+    touch "$STATE/.disk-checked"
+    disk_warning_tick
   fi
 
   # Bearings publishes reconcile asks as local one-shot request files and

@@ -687,6 +687,27 @@ test_lane_capacity_gate_defers_without_leaving_anything_behind() {
   pass "admit-spawns defers a spawn the lane verdict refuses, leaves nothing behind, and nothing in the environment bypasses it"
 }
 
+test_disk_floor_defers_a_spawn_until_there_is_room() {
+  local case_dir home out rc=0 before worktrees
+  case_dir=$(make_case lane-disk task-c)
+  home="$case_dir/home"
+  # A floor no real disk clears, then one every disk clears with no lane open.
+  printf '0\nadmit-spawns disk\nmin-disk-gb 999999999\n' > "$home/config/lane-capacity"
+  before=$(call_count "$case_dir")
+  worktrees=$(worktree_list "$case_dir")
+  out=$(spawn_ship "$case_dir" task-c "$case_dir/unused") || rc=$?
+  expect_code "$DEFER_EXIT" "$rc" "a spawn under the disk floor was not deferred: $out"
+  assert_contains "$out" "free disk is under this home's floor" "the deferral did not name the disk floor"
+  assert_contains "$out" "task task-c was not launched and its backlog item stays queued" "the deferral did not say the task stays queued"
+  assert_nothing_created "$case_dir" "$home" task-c "$before" "$worktrees"
+  printf '0\nadmit-spawns disk\nmin-disk-gb 0\n' > "$home/config/lane-capacity"
+  rc=0
+  out=$(spawn_ship "$case_dir" task-c) || rc=$?
+  expect_code 0 "$rc" "a spawn above the disk floor was refused: $out"
+  assert_contains "$out" "spawned task-c" "a spawn above the disk floor did not launch the worker"
+  pass "the disk floor defers a spawn without leaving anything behind and admits it once there is room"
+}
+
 test_lane_capacity_gate_refuses_an_unreadable_opt_in() {
   local case_dir home out rc=0 before worktrees
   case_dir=$(make_case lane-invalid task-c)
@@ -733,4 +754,5 @@ test_batch_reports_a_deferred_pair
 test_orca_spawn_is_admitted_under_the_shared_project_lock
 test_lane_capacity_gate_is_opt_in
 test_lane_capacity_gate_defers_without_leaving_anything_behind
+test_disk_floor_defers_a_spawn_until_there_is_room
 test_lane_capacity_gate_refuses_an_unreadable_opt_in

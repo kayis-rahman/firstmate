@@ -1064,6 +1064,8 @@ max-load1 20           # keep a raw 1-minute load rule while beats replace it
 admit-spawns           # opt-in: bin/fm-spawn.sh defers a fresh ship or scout this verdict does not admit
 ```
 
+Write that last line as `admit-spawns disk` to hold fresh spawns for the disk floor alone: it needs `min-disk-gb`, and no other constraint or the lane cap then defers a spawn.
+
 `pressure-file` and `reserve-flag` may repeat and take an absolute or `~/` path; a `reserve-flag` path may be followed by the label it is reported by.
 Every other key may appear at most once.
 An unknown key, a repeated single key, or a malformed value makes the whole file invalid: the report exits 1 naming the line, and the published facts carry the cap as invalid, because the captain's limits are never guessed.
@@ -1098,7 +1100,7 @@ Auto mode needs `jq`, and it never reaches the network.
 While the file exists, the watcher runs `bin/fm-capacity.sh --publish` detached at most every 30 seconds, writing this home's lane facts to `state/lane-capacity.json`: its lanes, its cap and limits, its machine's pressure and boots, its watcher's freshness, and its own admission verdict.
 Publishing is best-effort and never changes what the watcher does.
 `bin/fm-capacity.sh --admit` checks the same verdict: it exits 0 when the verdict admits or the file is absent, and reports the reasons on stderr with exit 75 when it does not.
-Only with `admit-spawns` does `bin/fm-spawn.sh` ask it, as `--spawn-gate`, before a fresh ship or scout: a refusal defers the spawn with exit 75 and leaves the task queued, and a malformed file that names `admit-spawns`, or a file that exists but cannot be read, refuses spawns rather than guessing; without that key no spawn reads the verdict, and nothing in the environment skips it.
+Only with `admit-spawns` does `bin/fm-spawn.sh` ask `--spawn-gate`, which applies that verdict (or only its disk floor under `admit-spawns disk`) before a fresh ship or scout: a refusal defers the spawn with exit 75 and leaves the task queued, and a malformed file that names `admit-spawns`, or a file that exists but cannot be read, refuses spawns rather than guessing; without that key no spawn reads the verdict, and nothing in the environment skips it.
 The script's header owns the report line, the published document's fields, the verdict, the auto budget's rules and thresholds, the beat freshness rules, the host-constraint thresholds, and the probe fallbacks; `bin/fm-lane-vitals-lib.sh` owns how each vital is measured.
 
 ## PR-ready line after green (config/ready-after-green)
@@ -4001,8 +4003,9 @@ Fields: a line is usually `<role> <mount-path> <gb>`, where role is `internal` o
 Compatibility aliases and quoting rules are documented in the header of `bin/fm-hygiene.sh`.
 Defaults when absent: internal `/` at 15 GB, external `/Volumes/Mac Extended` at 5 GB.
 
-Automatic sweep (still dry-run reporting by default) is turned on by creating `config/hygiene-auto-sweep` containing `yes`:
+While the file exists, the home's watcher also warns the supervisor once when a listed mount drops under its threshold, and again only after the mount has recovered; without the file it never checks.
+`bin/fm-watch.sh`'s header owns that wake and `bin/fm-hygiene.sh`'s the recovery margin.
+These thresholds only warn.
+To hold new spawns, set a lower floor with `min-disk-gb` and `admit-spawns disk` in [`config/lane-capacity`](#lane-capacity-configlane-capacity).
 
-```
-mkdir -p config && printf 'yes\n' > config/hygiene-auto-sweep
-```
+Nothing sweeps automatically: files are removed only by an explicit `bin/fm-hygiene.sh sweep --yes`.

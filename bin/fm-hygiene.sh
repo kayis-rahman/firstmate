@@ -3,7 +3,13 @@
 # Usage:
 #   fm-hygiene.sh report [--treehouse-root PATH]
 #   fm-hygiene.sh sweep  [--yes] [--treehouse-root PATH]
+#   fm-hygiene.sh alarms
 #
+# alarms: read-only and cheap (df only), for bin/fm-watch.sh's early warning.
+#         One tab-separated line per configured mount that is short of room:
+#           low<TAB>mount<TAB>message   free space is under its threshold
+#           near<TAB>mount              at or over it, by less than 2 GB
+#         A clear or unavailable mount prints nothing.
 # report: read-only inventory of free space, treehouse slot classification,
 #         evidence size per finished task, and one-line disk alarms when under threshold.
 # sweep:  dry run by default; --yes executes.
@@ -13,7 +19,6 @@
 #   external <mount-path> <gb>        (defaults when config is absent: /Volumes/Mac Extended 5)
 #   internal-threshold-gb <n>         (compat: threshold for /)
 #   external-volumes: <path> <gb>     (compat)
-# Auto sweep opt-in: $FM_HOME/config/hygiene-auto-sweep contains "yes".
 set -u
 export LC_ALL=C
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,9 +29,11 @@ DATA="${FM_DATA_OVERRIDE:-$HOME_DIR/data}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$HOME_DIR/config}"
 TREEHOUSE_ROOT_OVERRIDE="${FM_TREEHOUSE_ROOT_OVERRIDE:-}"
 
-usage() { echo 'Usage: fm-hygiene.sh report [--treehouse-root PATH] | sweep [--yes] [--treehouse-root PATH]'; }
+usage() { echo 'Usage: fm-hygiene.sh report [--treehouse-root PATH] | sweep [--yes] [--treehouse-root PATH] | alarms'; }
+CLEAR_MARGIN_GB=2
 
 bytes_for() { du -sk "$1" 2>/dev/null | awk '{print $1*1024}'; }
+free_bytes() { df -Pk "$1" 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ {printf "%.0f", $4*1024}'; }
 human() { awk -v b="$1" 'BEGIN{ if(b>=1073741824) printf "%.1fGB",b/1073741824; else if(b>=1048576) printf "%.1fMB",b/1048576; else if(b>=1024) printf "%.1fKB",b/1024; else printf "%dB",b }'; }
 
 parse_thresholds() {
@@ -152,14 +159,13 @@ report() {
   parse_thresholds
   echo "=== fm-hygiene report ==="
   echo "-- disk --"
-  local i mount thr avail_kb avail_b
+  local i mount thr avail_b
   for i in "${!THRESHOLD_MOUNT[@]}"; do
     mount="${THRESHOLD_MOUNT[$i]}"
     thr="${THRESHOLD_GB[$i]}"
     if [ -d "$mount" ] || [ "$mount" = "/" ]; then
-      read -r avail_kb _ < <(df -Pk "$mount" 2>/dev/null | awk 'NR==2{print $4}')
-      if [[ "$avail_kb" =~ ^[0-9]+$ ]]; then
-        avail_b=$((avail_kb*1024))
+      avail_b=$(free_bytes "$mount")
+      if [ -n "$avail_b" ]; then
         echo "disk: $mount free=$(human "$avail_b") threshold=${thr}GB"
         local thrb=$((thr*1024*1024*1024))
         if [ "$avail_b" -lt "$thrb" ]; then echo "ALARM: $mount free below ${thr}GB"; fi
@@ -223,6 +229,22 @@ report() {
     printf 'evidence: %s size=%s\n' "$id" "$(human "$size")"
   done
   shopt -u nullglob
+}
+
+alarms() {
+  parse_thresholds
+  local i mount thr avail_b
+  for i in "${!THRESHOLD_MOUNT[@]}"; do
+    mount="${THRESHOLD_MOUNT[$i]}"
+    thr="${THRESHOLD_GB[$i]}"
+    avail_b=$(free_bytes "$mount")
+    [ -n "$avail_b" ] || continue
+    if [ "$avail_b" -lt $((thr*1024*1024*1024)) ]; then
+      printf 'low\t%s\t%s free %s, under %sGB\n' "$mount" "$mount" "$(human "$avail_b")" "$thr"
+    elif [ "$avail_b" -lt $(((thr+CLEAR_MARGIN_GB)*1024*1024*1024)) ]; then
+      printf 'near\t%s\n' "$mount"
+    fi
+  done
 }
 
 cleanup_slot() {
@@ -344,6 +366,7 @@ shift || true
 case "$cmd" in
   report) report "$@" ;;
   sweep) sweep "$@" ;;
+  alarms) alarms ;;
   "") usage; exit 2 ;;
   *) usage; exit 2 ;;
 esac

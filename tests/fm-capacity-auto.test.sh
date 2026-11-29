@@ -706,6 +706,45 @@ ROWS
   pass "--spawn-gate applies the verdict only when config/lane-capacity declares admit-spawns, and refuses when the file cannot be read"
 }
 
+test_disk_only_spawn_gate() {
+  local home fakebin p out rc first
+  home=$(make_home disk-gate)
+  p="$TMP_ROOT/p-disk-gate"
+  fakebin=$(make_probes "$p")
+  # Everything but the disk is over its limit: no lane open and a loaded host.
+  set_v "$p" load1 99.00
+  for first in 0 auto; do
+    printf '%s\nadmit-spawns disk\nmin-disk-gb 10\nmax-load1 4\n' "$first" > "$home/config/lane-capacity"
+    set_v "$p" disk_kb $((11 * 1048576))
+    rc=0
+    out=$(run_cap "$home" "$fakebin" --spawn-gate) || rc=$?
+    expect_code 0 "$rc" "$first: room above the floor must admit whatever else is constrained: $out"
+    rc=0
+    out=$(run_cap "$home" "$fakebin" --admit) || rc=$?
+    expect_code 75 "$rc" "$first: --admit must stay the full verdict: $out"
+    set_v "$p" disk_kb $((9 * 1048576))
+    rc=0
+    out=$(run_cap "$home" "$fakebin" --spawn-gate) || rc=$?
+    expect_code 75 "$rc" "$first: under the floor must defer: $out"
+    assert_contains "$out" "deferred: free disk is under this home's floor" "$first: the deferral must say why"
+    assert_contains "$out" 'disk: home 9.0 GB free, under 10 GB; new work waits until space is freed, and running work is not touched' \
+      "$first: the deferral must name the reading and the floor"
+    assert_not_contains "$out" 'load' "$first: the deferral must name only the disk"
+  done
+  # The floor is min-disk-gb alone, not the 5120 MB probe floor.
+  printf '0\nadmit-spawns disk\nmin-disk-gb 2\n' > "$home/config/lane-capacity"
+  set_v "$p" disk_kb $((3 * 1048576))
+  rc=0
+  out=$(run_cap "$home" "$fakebin" --spawn-gate) || rc=$?
+  expect_code 0 "$rc" "room above a low floor must admit: $out"
+  printf '0\nadmit-spawns disk\n' > "$home/config/lane-capacity"
+  rc=0
+  out=$(run_cap "$home" "$fakebin" --spawn-gate) || rc=$?
+  expect_code 1 "$rc" "admit-spawns disk without min-disk-gb must refuse: $out"
+  assert_contains "$out" 'admit-spawns disk needs min-disk-gb' "the refusal must name the missing floor"
+  pass "admit-spawns disk gates spawns on the min-disk-gb floor alone, in fixed and auto mode"
+}
+
 test_auto_config_validation() {
   local home fakebin out rc body
   home=$(make_home config)
@@ -753,6 +792,7 @@ test_native_windows_reads_the_host_view
 test_admission_honours_the_damped_budget
 test_admission_skips_unused_probes
 test_spawn_gate_is_opt_in
+test_disk_only_spawn_gate
 test_auto_config_validation
 test_real_host_auto_smoke
 

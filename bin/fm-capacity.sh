@@ -8,7 +8,8 @@
 #   fm-capacity.sh --publish  write that document to state/lane-capacity.json
 #   fm-capacity.sh --admit    this home's own admission verdict as an exit status
 #   fm-capacity.sh --spawn-gate  --admit, but only when config/lane-capacity
-#                             declares admit-spawns (bin/fm-spawn.sh's check)
+#                             declares admit-spawns (bin/fm-spawn.sh's check);
+#                             with admit-spawns disk, the disk floor alone
 #   fm-capacity.sh --spawn-gate-enabled  exit 0 when --spawn-gate would judge
 #                             a spawn, 1 when it would admit unconditionally
 #
@@ -120,6 +121,11 @@
 # 1 only when one of its lines names admit-spawns, and a file that exists but
 # cannot be read exits 1, since nothing proves it does not), and is otherwise
 # --admit; bin/fm-spawn.sh owns where it runs.
+# admit-spawns disk (needs min-disk-gb) narrows --spawn-gate to that floor, in
+# both modes: it exits 75 only while a disk row is under min-disk-gb, and
+# ignores the lane cap, cpu, memory, load, pressure, reserve, battery, the
+# 5120 MB probe floor, and the auto budget. --admit and the published verdict
+# stay the full verdict.
 #
 # Auto mode. A first line of `auto` replaces the fixed cap with a lane budget
 # measured on every call; an integer first line keeps everything above exactly.
@@ -328,6 +334,8 @@ max_load1=
 max_lanes=
 min_gpu_free_gb=
 admit_spawns=0
+spawn_scope=all
+disk_gate=0
 captain_idle=
 quota_provider=
 pressure_files=
@@ -379,7 +387,7 @@ parse_lane_config() {
         case " $seen " in *" $key "*) config_error "$lineno" "$key appears more than once"; return 1 ;; esac
         seen="$seen $key"
         case "$key" in
-          admit-spawns) [ -z "$rest" ] || { config_error "$lineno" "$key takes no value"; return 1; } ;;
+          admit-spawns) [ -z "$rest" ] || [ "$rest" = disk ] || { config_error "$lineno" "$key takes no value, or disk"; return 1; } ;;
           *) [ "$value" = "$rest" ] || { config_error "$lineno" "$key takes one value"; return 1 ;} ;;
         esac
         ;;
@@ -399,7 +407,7 @@ parse_lane_config() {
         max_lanes=$((10#$value))
         target=$max_lanes
         ;;
-      admit-spawns) admit_spawns=1 ;;
+      admit-spawns) admit_spawns=1 spawn_scope=${rest:-all} ;;
       captain-idle)
         is_uint "$value" && [ "${#value}" -le 9 ] && [ "$((10#$value))" -gt 0 ] || { config_error "$lineno" "captain-idle needs a positive number of seconds"; return 1; }
         captain_idle=$((10#$value))
@@ -423,6 +431,7 @@ parse_lane_config() {
     esac
   done < "$LANE_CONFIG"
   [ -n "$target" ] || { config_error - "no lane cap: the first line must be one non-negative integer"; return 1; }
+  [ "$spawn_scope" != disk ] || [ -n "$min_disk_gb" ] || { config_error - "admit-spawns disk needs min-disk-gb"; return 1; }
 }
 if [ -e "$LANE_CONFIG" ]; then
   if [ ! -r "$LANE_CONFIG" ] || ! parse_lane_config; then
@@ -453,6 +462,7 @@ if [ "$mode" = spawn_gate ] || [ "$mode" = spawn_gate_enabled ]; then
     exit 1
   fi
   [ "$gate_enabled" -eq 1 ] || exit 0
+  [ "$spawn_scope" != disk ] || disk_gate=1
   mode=admit
 fi
 
@@ -1105,7 +1115,7 @@ if [ "$basis" = probe ]; then
   # In auto mode the gates own cpu, with hysteresis, and the budget owns memory and disk.
   [ "$probe_cpu" -eq 0 ] || [ "$cap_mode" = auto ] || add_constraint cpu "cpu: load $load1 on $cores cores"
   [ "$probe_mem" -eq 0 ] || [ "$cap_mode" = auto ] || add_constraint memory "memory: $mem_free_pct% free"
-  [ "$probe_disk" -eq 0 ] || [ "$cap_mode" = auto ] || add_constraint disk "disk: $disk_free_mb MB free"
+  [ "$probe_disk" -eq 0 ] || [ "$cap_mode" = auto ] || [ "$disk_gate" -eq 1 ] || add_constraint disk "disk: $disk_free_mb MB free"
 fi
 lim_avail=${avail_gb:-$probe_avail_gb}
 lim_load1=$p_load1
@@ -1116,7 +1126,7 @@ if [ "$cap_mode" != auto ] && [ -n "$min_avail_gb" ] && [ -n "$lim_avail" ]; the
     add_constraint memory "memory: no room for a $LANE_FOOTPRINT_GB GB lane: $lim_avail GB available, $min_avail_gb GB kept"
   fi
 fi
-if [ "$cap_mode" != auto ] && [ -n "$min_disk_gb" ]; then
+if { [ "$cap_mode" != auto ] || [ "$disk_gate" -eq 1 ]; } && [ -n "$min_disk_gb" ]; then
   while IFS='	' read -r dlabel dfree; do
     [ -n "$dfree" ] || continue
     num_lt "$dfree" "$min_disk_gb" && add_constraint disk "disk: $dlabel $dfree GB free, under $min_disk_gb GB"
@@ -1134,6 +1144,14 @@ if [ "$cap_mode" != auto ] && [ -n "$max_load1" ] && [ -n "$lim_load1" ] && ! nu
 fi
 [ "$reserve_flag" != present ] || add_constraint reserve "captain reserve: $reserve_label"
 [ "$on_battery" != true ] || [ "$cap_mode" = auto ] || add_constraint battery "on battery"
+
+# --- disk-only spawn gate ---------------------------------------------------
+if [ "$disk_gate" -eq 1 ] && [ "$target" != invalid ]; then
+  low=$(printf '%s' "$reasons" | grep '^disk: ' | paste -sd ';' - | sed 's/;/; /g')
+  [ -n "$low" ] || exit 0
+  echo "deferred: free disk is under this home's floor ($LANE_CONFIG): $low; new work waits until space is freed, and running work is not touched" >&2
+  exit 75
+fi
 
 free_lanes=unknown
 admit=false
