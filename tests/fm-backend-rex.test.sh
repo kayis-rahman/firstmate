@@ -644,6 +644,43 @@ test_kill_never_retires_a_foreign_session() {
   pass "fm_backend_kill rex: never kills a session this home does not own, even when it is empty"
 }
 
+# rex_relabel: what `rex session rename` does, as a worker's session-start hook
+# runs it from inside its own pane.
+rex_relabel() {  # <dir> <session-id> <label>
+  jq --arg s "$2" --arg l "$3" '(.sessions[] | select(.session_id == $s) | .label) = $l' \
+    "$1/fake/state.json" >"$1/fake/state.json.new" && mv "$1/fake/state.json.new" "$1/fake/state.json"
+}
+
+test_kill_retires_a_renamed_session_it_created() {
+  local dir out sid bid1 bid2
+  dir=$(new_case kill-renamed)
+  out=$(rex_env "$dir" 'fm_backend_rex_create_task fm-alpha /tmp'); read -r sid _ bid1 <<<"$out"
+  out=$(rex_env "$dir" 'fm_backend_rex_create_task fm-beta /tmp'); read -r _ _ bid2 <<<"$out"
+  rex_relabel "$dir" "$sid" fix-login-redirect
+  rex_env "$dir" "fm_backend_kill rex '${sid#session:}:${bid1#block:}'" || fail "kill in a renamed session must succeed"
+  assert_equals 1 "$(state_json "$dir" '.sessions[0].windows | length')" "a renamed session still holding a tab must survive"
+  mkdir -p "$dir/other/state"
+  fake_rex "$dir" block close -s "$sid" "$bid2"
+  rex_env "$dir" "FM_HOME=$dir/other" "STATE=$dir/other/state" \
+    "fm_backend_kill rex '${sid#session:}:${bid2#block:}'" || fail "another home's kill of a gone block must succeed"
+  assert_equals 1 "$(state_json "$dir" '.sessions | length')" "another home must never kill a session this home created"
+  rex_env "$dir" "fm_backend_kill rex '${sid#session:}:${bid2#block:}'" || fail "kill of an already-gone last block must succeed"
+  assert_equals 0 "$(state_json "$dir" '.sessions | length')" "the emptied renamed session this home created must be retired"
+  assert_equals "" "$(find "$dir/home/state" -name '.rex-session-owned-*')" "retiring a session must drop its ownership record"
+  pass "fm_backend_kill rex: retires an emptied session it created even after a rename, and only from that home"
+}
+
+test_kill_keeps_a_session_holding_a_detached_block() {
+  local dir out sid bid
+  dir=$(new_case kill-detached)
+  out=$(rex_env "$dir" 'fm_backend_rex_create_task fm-alpha /tmp'); read -r sid _ bid <<<"$out"
+  jq '.sessions[0].detached = [{block_id: "block:00000000-0000-7000-8000-00000000dddd"}]' \
+    "$dir/fake/state.json" >"$dir/fake/state.json.new" && mv "$dir/fake/state.json.new" "$dir/fake/state.json"
+  rex_env "$dir" "fm_backend_kill rex '${sid#session:}:${bid#block:}'" || fail "kill must succeed"
+  assert_equals 1 "$(state_json "$dir" '.sessions | length')" "a session still holding a detached block must never be killed"
+  pass "fm_backend_kill rex: never kills a session that still holds a detached block"
+}
+
 test_kill_refuses_without_proof() {
   local dir out sid bid
   dir=$(new_case kill-noop)
@@ -970,7 +1007,7 @@ test_marks_are_off_by_default() {
   marks_run sync || fail "sync failed"
   [ ! -s "$MARK_TTY" ] || fail "with no config file the marks must write nothing"
   grep -q 'program_status' "$MARK_DIR/fake/log" && fail "with no config file the marks must cost no Rex call"
-  compgen -G "$MARK_DIR/home/state/.rex-*" >/dev/null && fail "with no config file the marks must cache nothing"
+  compgen -G "$MARK_DIR/home/state/.rex-[mpt]*" >/dev/null && fail "with no config file the marks must cache nothing"
   pass "rex: attention marks are off unless config/rex-status-marks turns them on"
 }
 
@@ -1071,6 +1108,8 @@ test_current_path_follows_foreground
 test_send_literal_and_keys
 test_kill_closes_and_retires_per_home_session
 test_kill_never_retires_a_foreign_session
+test_kill_retires_a_renamed_session_it_created
+test_kill_keeps_a_session_holding_a_detached_block
 test_kill_refuses_without_proof
 test_teardown_retires_the_secondmate_session
 test_absence_recheck

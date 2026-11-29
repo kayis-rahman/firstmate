@@ -93,7 +93,7 @@ case "$cmd" in
   version|whoami|ls|capture) ;;
   api)
     case " $* " in
-      *" server.status "*|*" session.view "*) ;;
+      *" server.status "*|*" session.view "*|*" session.list_blocks "*) ;;
       *) refuse "$@" ;;
     esac ;;
   new)

@@ -139,6 +139,10 @@ case "$cmd:$sub" in
           | if ((.windows // []) | length) == 0 then {session_id, label}
             else {session_id, label, windows: [.windows[] | {window_id, label,
               layers: [{blocks: [.blocks[] | {block_id, label}]}]}]} end' "$S" ;;
+      session.list_blocks)
+        has_session "$sid" || notfound "session"
+        jq -c --arg s "$sid" '.sessions[] | select(.session_id == $s)
+          | {blocks: ([.windows[]?.blocks[]? | {block_id}] + (.detached // []))}' "$S" ;;
       *) exit 2 ;;
     esac ;;
   new:)

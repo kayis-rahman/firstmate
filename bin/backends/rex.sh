@@ -19,7 +19,7 @@
 # (bin/fm-backend-hometag-lib.sh), adopted when exactly one session carries
 # that label, created once when none does, and refused when several do. A
 # created session's first window becomes the first task's tab, and cleanup
-# kills that per-home session once its last window closes. `rex window new`
+# kills that per-home session once it holds no block. `rex window new`
 # rather than `rex run` opens the tab because `rex run` requires a command
 # and a task tab is an ordinary login shell that spawn then drives.
 #
@@ -344,6 +344,12 @@ fm_backend_rex_session_lock() {
 fm_backend_rex_session_unlock() {
   fm_lock_release "$(fm_backend_rex_session_lock_path)" || true
 }
+# fm_backend_rex_owned_path: this home's record that it created session <id>.
+# Programs inside a pane may rename their session, so after a rename this
+# record, not the label, says the session is this home's to retire.
+fm_backend_rex_owned_path() {  # <session-id>
+  printf '%s/.rex-session-owned-%s' "${STATE:-$FM_HOME/state}" "${1#session:}"
+}
 
 # fm_backend_rex_home_sessions: ids of the live sessions labeled <label>, one
 # per line. Fails when the inventory cannot be read, so a caller about to
@@ -401,6 +407,10 @@ fm_backend_rex_create_task() {  # <label> <cwd> [launcher-home|other-home] [spaw
         sid=$(printf '%s' "$out" | jq -r '.session_id // empty' 2>/dev/null)
         wid=$(printf '%s' "$out" | jq -r '.initial_windows[0].window_id // empty' 2>/dev/null)
         bid=$(printf '%s' "$out" | jq -r '.initial_windows[0].block_ids[0] // empty' 2>/dev/null)
+        if fm_backend_rex_id_valid session "$sid"; then
+          : >"$(fm_backend_rex_owned_path "$sid")" \
+            || echo "warning: could not record Rex session $sid as created by this home; if it is renamed, cleanup will leave it behind" >&2
+        fi
         if [ "$relationship" = other-home ] && [ -n "${REX_SESSION:-}" ]; then
           fm_backend_rex_cli session move "$sid" --after "$REX_SESSION" >/dev/null 2>&1 \
             || echo "warning: could not place Rex secondmate session $sid after its launcher session" >&2
@@ -1019,7 +1029,7 @@ fm_backend_rex_block_presence() {  # <target>
 # block) and PROVE it gone: an exact not-found after the close is the proof,
 # so a close that failed or left the block alive returns nonzero and the
 # caller keeps its records. An already-gone block is success. A per-home
-# session left with no windows is then retired.
+# session left with no blocks is then retired.
 fm_backend_rex_kill() {  # <target> [unused] [expected-label]
   local sid
   fm_backend_rex_parse_target "$1" || {
@@ -1044,19 +1054,25 @@ fm_backend_rex_kill() {  # <target> [unused] [expected-label]
 }
 
 # fm_backend_rex_retire_session: kill a per-home session once it holds no
-# window. Only a session labeled with THIS home's label is ever killed, never
-# the launcher's own session, and an unreadable view skips the cleanup. Runs
-# under the session lock so a concurrent spawn cannot open a tab between the
-# empty check and the kill.
+# block. Only a session this home created (fm_backend_rex_owned_path) or one
+# still labeled with THIS home's label is ever killed, never the launcher's own
+# session. Detached blocks are absent from session.view but still running, so
+# the block list must be empty too, and an unreadable view or list skips the
+# cleanup. Runs under the session lock so a concurrent spawn cannot open a tab
+# between the empty check and the kill.
 fm_backend_rex_retire_session() {  # <session-id>
-  local sid=$1 view
+  local sid=$1 view blocks owned owned_json=false
   [ -n "$sid" ] || return 0
   [ "$sid" != "${REX_SESSION:-}" ] || return 0
   fm_backend_rex_session_lock || return 0
+  owned=$(fm_backend_rex_owned_path "$sid")
+  [ ! -f "$owned" ] || owned_json=true
   if view=$(fm_backend_rex_session_view "$sid") \
-    && printf '%s' "$view" | jq -e --arg want "$(fm_backend_rex_home_label)" \
-      '.label == $want and ((.windows // []) | type == "array" and length == 0)' >/dev/null 2>&1; then
-    fm_backend_rex_cli kill "$sid" >/dev/null 2>&1 || true
+    && printf '%s' "$view" | jq -e --arg want "$(fm_backend_rex_home_label)" --argjson owned "$owned_json" \
+      '($owned or .label == $want) and ((.windows // []) | type == "array" and length == 0)' >/dev/null 2>&1 \
+    && blocks=$(fm_backend_rex_read api call -s "$sid" session.list_blocks 2>/dev/null) \
+    && printf '%s' "$blocks" | jq -e '.blocks == []' >/dev/null 2>&1; then
+    fm_backend_rex_cli kill "$sid" >/dev/null 2>&1 && rm -f "$owned"
   fi
   fm_backend_rex_session_unlock
   return 0

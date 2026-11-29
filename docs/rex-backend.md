@@ -108,9 +108,10 @@ Each push-capable backend session tracks its own reader failures independently, 
 
 Cleanup closes only the task's block, which closes its tab, and then proves it gone: only an exact not-found after the close counts, so a close that failed or left the block alive keeps the task's records.
 An already-gone block counts as closed.
-A per-home session left with no tabs is then killed, but only the exact recorded session carrying this home's label, never the launcher session, and never when its view cannot be read.
+A per-home session left with no block, detached blocks included, is then killed, but only the exact recorded session that this home created or that still carries this home's label, never the launcher session, and never when its view or block list cannot be read.
+Programs in a pane may rename their session (Rex's agent session hook asks for it), so each created session is recorded as `state/.rex-session-owned-<uuid>`; a renamed session without that record is preserved.
 An omitted `windows` field is treated as an empty session for both retirement and adoption, so a crewless secondmate can relaunch into its emptied session.
-When main retires a local secondmate, it checks and retires that secondmate's session using the secondmate home's identity; sessions with tabs or renamed labels are preserved.
+When main retires a local secondmate, it checks and retires that secondmate's session using the secondmate home's identity; sessions that still hold a block are preserved.
 Spawning, reclaiming, and that retirement share one home-wide lock (`state/.rex-session.lock`), so a new tab can never land in a session between its empty check and its kill.
 
 `bin/fm-control.sh` `exit` and `relaunch` work on Rex; [`agent-control.md`](agent-control.md#reclaiming-a-task-whose-endpoint-is-gone) owns the recorded-server absence proof, stopped-server recovery, reclaim placement, and reclaim-only shell-husk cleanup.
