@@ -4362,6 +4362,9 @@ else
   WT=""
   BRIEF="$DATA/$ID/brief.md"
 fi
+if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
+  fm_worker_account_require_no_mistakes "$HARNESS" "$WORKER_ACCOUNT_ROOT" "$PROJ_ABS" || exit 1
+fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
   git -C "$PROJ_ABS" rev-parse --git-dir >/dev/null 2>&1 &&
   ! git -C "$PROJ_ABS" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then

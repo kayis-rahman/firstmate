@@ -129,10 +129,12 @@ new_case() {
   : > "$CASE/launch.log"
 }
 
-# signed_in_claude_root <dir>: a Claude config root holding a stored login.
+# signed_in_claude_root <dir>: a Claude config root holding a stored login and
+# the no-mistakes skill a ship worker invokes.
 signed_in_claude_root() {
-  mkdir -p "$1"
+  mkdir -p "$1/skills/no-mistakes"
   printf '{}\n' > "$1/.credentials.json"
+  printf 'lab skill\n' > "$1/skills/no-mistakes/SKILL.md"
 }
 
 # signed_in_codex_home <dir>: a Codex home holding a stored login.
@@ -217,6 +219,24 @@ test_claude_pin_selects_the_root_and_sheds_ambient_credentials() {
   assert_grep "CLAUDE_CODE_OAUTH_TOKEN=unset" "$CASE/claude-worker" "an ambient OAuth token must not outrank the pin"
   assert_grep "CLAUDE_CODE_USE_BEDROCK=unset" "$CASE/claude-worker" "an ambient cloud-provider switch must not outrank the pin"
   pass "a Claude pin selects its root and sheds the credentials that would outrank it"
+}
+
+test_claude_pin_refuses_a_no_mistakes_ship_without_the_skill() {
+  local out rc id=acct-claude-skill
+  new_case claude-no-skill claude
+  signed_in_claude_root "$CASE/work"
+  rm -r "$CASE/work/skills"
+  printf '%s\n' "$CASE/work" > "$HOME_DIR/config/claude-account"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "a no-mistakes ship on an account without the skill must refuse"
+  assert_refused_before_launch "$id" "$out" "Claude account $CASE/work has no no-mistakes skill"
+  out=$(spawn_ship "$id-direct" --mode direct-PR); rc=$?
+  expect_code 0 "$rc" "a direct-PR ship needs no no-mistakes skill: $out"
+  mkdir -p "$PROJ/.claude/skills/no-mistakes"
+  printf 'lab skill\n' > "$PROJ/.claude/skills/no-mistakes/SKILL.md"
+  out=$(spawn_ship "$id-project"); rc=$?
+  expect_code 0 "$rc" "a project that carries the skill itself should spawn: $out"
+  pass "a pinned Claude account without the no-mistakes skill refuses a no-mistakes ship before launch"
 }
 
 test_claude_pin_refuses_a_signed_out_root_despite_an_ambient_login() {
@@ -839,6 +859,7 @@ test_remote_secondmate_account_override_refuses_locally
 test_remote_secondmate_refuses_account
 test_absent_pin_keeps_the_launch_unchanged
 test_claude_pin_selects_the_root_and_sheds_ambient_credentials
+test_claude_pin_refuses_a_no_mistakes_ship_without_the_skill
 test_claude_pin_refuses_a_signed_out_root_despite_an_ambient_login
 test_claude_ordinary_pin_unsets_the_config_root
 test_malformed_pins_refuse_before_launch

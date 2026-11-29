@@ -1865,6 +1865,9 @@ A raw Claude launch command refuses if its leading assignments set `CLAUDE_CONFI
 The assignment would override the pin.
 The refusal names the variable; remove that assignment from the raw command, or change or remove `config/claude-account`.
 
+A Claude worker on a pinned config directory reads user skills from that directory instead of `~/.claude`.
+A `no-mistakes` ship, or its relaunch, therefore refuses when neither the pinned directory nor the project holds the `no-mistakes` skill, and the refusal prints the command that links it in; Firstmate never writes it there itself.
+
 Before any worker endpoint, local copy, or task record exists, and before a relaunch stops the running worker, Firstmate asks the runner itself whether the pinned account is signed in: `claude auth status` for Claude, and `pi auth check --provider <provider> --json --no-refresh` for Pi, falling back to `pi --list-models <provider>` for a provider an extension registers.
 The check runs with only `HOME`, `PATH`, `TMPDIR`, `USER`, `LOGNAME`, and the pinned root in its environment, so a credential variable in firstmate's own environment cannot answer for an empty root.
 

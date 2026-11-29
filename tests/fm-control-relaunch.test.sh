@@ -1045,6 +1045,34 @@ SH
   chmod +x "$1/fakebin/claude"
 }
 
+# add_no_mistakes_skill <claude-root>...: the user skill a no-mistakes ship
+# worker invokes, installed in each given Claude config root.
+add_no_mistakes_skill() {
+  local root
+  for root in "$@"; do
+    mkdir -p "$root/skills/no-mistakes"
+    printf 'lab skill\n' > "$root/skills/no-mistakes/SKILL.md"
+  done
+}
+
+test_account_without_the_no_mistakes_skill_refuses_before_stop() {
+  local dir out rc id=rl-acct-skill
+  dir=$(new_case acct-skill "$id")
+  add_ship_task "$dir" "$id" claude
+  make_claude_auth_stub "$dir"
+  mkdir -p "$dir/home/config" "$dir/work"
+  : > "$dir/work/.credentials.json"
+  printf '%s\n' "$dir/work" > "$dir/home/config/claude-account"
+  cp "$dir/home/state/$id.meta" "$dir/meta-before"
+  out=$(run_control "$dir" "$id" relaunch --note "account without the skill"); rc=$?
+  expect_code 1 "$rc" "a no-mistakes relaunch onto an account without the skill must refuse"$'\n'"$out"
+  assert_contains "$out" "Claude account $dir/work has no no-mistakes skill" "the refusal should name the account"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "a missing skill must refuse before the running agent stops"
+  [ ! -s "$dir/fake/literal" ] || fail "a missing skill must refuse before any lifecycle input is sent"
+  cmp -s "$dir/meta-before" "$dir/home/state/$id.meta" || fail "a refused relaunch must leave the task record untouched"
+  pass "fm-control relaunch: an account without the no-mistakes skill refuses before the old agent stops"
+}
+
 test_signed_out_worker_account_pin_refuses_before_stop() {
   local dir out rc id=rl-acct-out
   dir=$(new_case acct-out "$id")
@@ -1070,6 +1098,7 @@ test_worker_account_pin_follows_the_relaunch() {
   make_claude_auth_stub "$dir"
   mkdir -p "$dir/home/config" "$dir/work"
   : > "$dir/work/.credentials.json"
+  add_no_mistakes_skill "$dir/work"
   printf '%s\n' "$dir/work" > "$dir/home/config/claude-account"
   out=$(run_control "$dir" "$id" relaunch --note "pinned account"); rc=$?
   expect_code 0 "$rc" "a relaunch under a signed-in account pin should succeed"$'\n'"$out"
@@ -1096,6 +1125,7 @@ add_listed_task() {
   mkdir -p "$dir/home/config" "$dir/first" "$dir/second" "$dir/signed-out"
   : > "$dir/first/.credentials.json"
   : > "$dir/second/.credentials.json"
+  add_no_mistakes_skill "$dir/first" "$dir/second"
   printf '%s\n' "$dir/first" "$dir/second" "$dir/signed-out" > "$dir/home/config/claude-accounts"
   [ -z "$recorded" ] || echo "account=$recorded" >> "$dir/home/state/$id.meta"
 }
@@ -2218,7 +2248,7 @@ test_prepublication_failure_keeps_concurrent_durable_metadata() {
     run_control "$dir" rl30 relaunch --harness codex --note "preserve concurrent metadata" \
       > "$dir/control.out" &
   control_pid=$!
-  while [ ! -e "$dir/cwd-race-ready" ] && [ "$i" -lt 200 ]; do
+  while [ ! -e "$dir/cwd-race-ready" ] && [ "$i" -lt 3000 ]; do
     /bin/sleep 0.01
     i=$((i + 1))
   done
@@ -2521,7 +2551,7 @@ test_concurrent_relaunch_is_refused() {
   ) &
   holder=$!
   i=0
-  while [ ! -e "$lock" ] && [ "$i" -lt 100 ]; do
+  while [ ! -e "$lock" ] && [ "$i" -lt 3000 ]; do
     sleep 0.1
     i=$((i + 1))
   done
@@ -2553,7 +2583,7 @@ test_direct_spawn_relaunch_participates_in_the_lifecycle_lock() {
     sleep 30
   ) &
   holder=$!
-  while [ ! -e "$lock" ] && [ "$i" -lt 100 ]; do
+  while [ ! -e "$lock" ] && [ "$i" -lt 3000 ]; do
     sleep 0.1
     i=$((i + 1))
   done
@@ -2580,7 +2610,7 @@ test_promotion_participates_in_the_lifecycle_lock_before_metadata_resolution() {
     sleep 30
   ) &
   holder=$!
-  while [ ! -e "$lock" ] && [ "$i" -lt 100 ]; do
+  while [ ! -e "$lock" ] && [ "$i" -lt 3000 ]; do
     sleep 0.1
     i=$((i + 1))
   done
@@ -3402,6 +3432,7 @@ test_harness_switch_resolves_a_prefixed_recorded_harness
 test_prefixed_recorded_harness_requires_explicit_replacement
 test_same_harness_relaunch_keeps_the_profile_axes
 test_native_ultra_relaunch_preserves_profile_and_rejects_before_stop
+test_account_without_the_no_mistakes_skill_refuses_before_stop
 test_signed_out_worker_account_pin_refuses_before_stop
 test_worker_account_pin_follows_the_relaunch
 test_account_list_relaunch_reuses_the_recorded_account

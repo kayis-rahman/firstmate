@@ -279,6 +279,21 @@ fm_worker_account_list() {
   esac
 }
 
+# fm_worker_account_require_no_mistakes <harness> <root> <project-dir>
+# A Claude worker on a pinned config root reads user skills from that root, not
+# from ~/.claude, so a no-mistakes ship there needs the skill in the root or in
+# the project; otherwise its /no-mistakes is an unknown command after the work is
+# done. Returns 0 for every other runner and for the default login, whose empty
+# root this check leaves alone. Firstmate never writes into the account root.
+fm_worker_account_require_no_mistakes() {
+  local harness=$1 root=$2 project=$3
+  [ "$harness" = claude ] && [ -n "$root" ] || return 0
+  [ ! -f "$root/skills/no-mistakes/SKILL.md" ] || return 0
+  [ ! -f "$project/.claude/skills/no-mistakes/SKILL.md" ] || return 0
+  echo "error: Claude account $root has no no-mistakes skill, so this worker could not run /no-mistakes; add it with: mkdir -p '$root/skills' && ln -s '$HOME/.claude/skills/no-mistakes' '$root/skills/no-mistakes' - or choose another account" >&2
+  return 1
+}
+
 # fm_worker_account_relaunch_request <harness> <config-dir> <prior-harness> <recorded-account> <explicit-account> [<secondmate-id>]
 # Prints the declared account a relaunch asks fm_worker_account_select for:
 # the explicit one when given, otherwise the task's recorded account when the
