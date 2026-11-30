@@ -8,14 +8,17 @@ _fm_go_pilot_home="${FM_HOME:-$_fm_go_pilot_root}"
 _fm_go_pilot_cfg="${FM_CONFIG_OVERRIDE:-$_fm_go_pilot_home/config}/go-pilot"
 _fm_go_pilot_bin="$_fm_go_pilot_dir/go-pilot/lavish-health"
 if [ -f "$_fm_go_pilot_cfg" ] && [ -x "$_fm_go_pilot_bin" ]; then
+  # Exec only after the loop, so the binary inherits the caller's stdin.
+  _fm_go_pilot_on=
   while IFS= read -r _fm_go_pilot_line || [ -n "$_fm_go_pilot_line" ]; do
     case "$_fm_go_pilot_line" in
       ''|'#'*) continue ;;
-      'lavish-health') exec "$_fm_go_pilot_bin" "$@" ;;
+      'lavish-health') _fm_go_pilot_on=1; break ;;
     esac
   done < "$_fm_go_pilot_cfg"
+  [ -z "$_fm_go_pilot_on" ] || exec "$_fm_go_pilot_bin" "$@"
 fi
-unset _fm_go_pilot_dir _fm_go_pilot_root _fm_go_pilot_home _fm_go_pilot_cfg _fm_go_pilot_bin _fm_go_pilot_line
+unset _fm_go_pilot_dir _fm_go_pilot_root _fm_go_pilot_home _fm_go_pilot_cfg _fm_go_pilot_bin _fm_go_pilot_line _fm_go_pilot_on
 port=${LAVISH_AXI_PORT:-4387}
 log=${LAVISH_AXI_LOG:-${LAVISH_AXI_STATE_DIR:-$HOME/.lavish-axi}/server.log}
 lan=$(route -n get default 2>/dev/null | awk '/interface:/{i=$2} END{if(i) system("ipconfig getifaddr " i)}' | tail -1)
