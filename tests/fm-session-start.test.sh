@@ -1001,6 +1001,9 @@ EOF
   winners="$home/winners"
   mkdir -p "$ready" "$completed"
   : > "$winners"
+  # A winner that gives up on the barrier exits and its lock is then rightly
+  # reclaimed, so 40 contenders on a loaded host need more than the stub default.
+  local FM_TEST_STUB_MAX_BLOCK_SECONDS=600
   cat > "$fakebin/ps" <<'SH'
 #!/usr/bin/env bash
 set -u

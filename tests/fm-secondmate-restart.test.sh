@@ -486,6 +486,11 @@ case "${rargs[1]:-}" in
     case "${FM_FAKE_SSH_MODE:-ok}" in
       slow-relaunch)
         : > "$FM_FAKE_DIR/remote-relaunch-start"
+        /bin/sleep 2
+        : > "$FM_FAKE_DIR/remote-relaunch-end"
+        ;;
+      overlap-relaunch)
+        : > "$FM_FAKE_DIR/remote-relaunch-start"
         # Hold until the other mate's relaunch overlaps this one rather than for
         # a fixed time a loaded host can overrun; the bound keeps a serial
         # implementation failing.
@@ -758,7 +763,7 @@ test_post_stop_failure_is_reported_unreached() {
 test_relaunches_do_not_block_persist_polling() {
   local dir out rc
   dir=$(new_case relaunch-polling)
-  setup_remote_case "$dir" sm1 slow-relaunch
+  setup_remote_case "$dir" sm1 overlap-relaunch
   add_local_mate "$dir" sm2
   printf -- '- sm2 - local domain (home: %s; scope: things; projects: p; added 2026-09-03)\n' \
     "$dir/sm2-home" >> "$dir/home/data/secondmates.md"
