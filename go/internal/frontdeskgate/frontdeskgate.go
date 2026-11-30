@@ -7,7 +7,7 @@ import (
 )
 
 // header reads the first line one byte at a time, leaving the rest of the
-// stream unread, and drops NUL bytes as the shell's read does.
+// stream unread. A NUL byte ends the header, as it does for macOS bash's read.
 func header(r io.Reader) string {
 	var line strings.Builder
 	b := make([]byte, 1)
@@ -17,15 +17,14 @@ func header(r io.Reader) string {
 			if b[0] == '\n' {
 				break
 			}
-			if b[0] != 0 {
-				line.WriteByte(b[0])
-			}
+			line.WriteByte(b[0])
 		}
 		if err != nil {
 			break
 		}
 	}
-	return line.String()
+	h, _, _ := strings.Cut(line.String(), "\x00")
+	return h
 }
 
 // Delegated reports whether the first line of r starts with the delegation
