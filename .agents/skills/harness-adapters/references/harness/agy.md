@@ -23,6 +23,11 @@ Verified as a full Firstmate harness (Primary, Secondmate, and Crewmate/Scout).
 | Effort | `--effort low\|medium\|high`; `xhigh` and `max` stay in task metadata under the record-and-omit contract. |
 | Composer | Borderless bare `>` row, which the shared classifier reads as `unknown` under the dead-shell rule, never `empty`; steering confirms delivery through native agent-state and the delivery footer instead, the cursor precedent. |
 
+## Instruction size
+
+agy truncates each rules file at 24,000 bytes, so this repository's `AGENTS.md` continues in the generated `.agents/plugins/agents-md-part-*/rules/GEMINI.md` files, which `../../../../../bin/fm-agy-rules.sh` owns.
+[Runtime backend verification](../../../../../docs/verification/runtime-backends.md#project-instruction-size-limits) owns the evidence.
+
 ## Trust, and where the decision persists
 
 Every task worktree is a path agy has never seen, so an unregistered launch stops on `Do you trust the contents of this project?` with the safe choice `Yes, I trust this folder` preselected, and an unanswered dialog sends the turn into agy's scratch directory instead of the worktree.

@@ -23,6 +23,12 @@ A directory trust dialog appears on the first run for a repository root: "Do you
 Accept it with Enter and verify the instructions begin processing.
 The decision persists for the repository in the launch's `CODEX_HOME`, so later worktrees of the same project skip it, while a worker launched on another [declared Codex account](../../../../../docs/configuration.md#several-codex-accounts-configcodex-accounts) asks once more in that account's home.
 
+## Instruction size
+
+Codex keeps only `project_doc_max_bytes` (32 KiB by default) of project instructions, which cuts this repository's `AGENTS.md` short.
+`bin/fm-spawn.sh` passes 65536 on every pane-backed launch, and the tracked `.codex/config.toml` sets it for a hand-started primary and a T3 Code thread in a trusted checkout.
+[Runtime backend verification](../../../../../docs/verification/runtime-backends.md#project-instruction-size-limits) owns the evidence.
+
 ## Hook trust
 
 A second dialog, "Hooks need review - N hooks are new or changed", appears whenever the machine's `~/.codex/hooks.json` or a project's own `.codex/hooks.json` carries a hook Codex has not persisted trust for.

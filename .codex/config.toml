@@ -1,0 +1,3 @@
+# Codex drops project instructions past 32 KiB by default, which cuts AGENTS.md short.
+# Read only in a trusted checkout; bin/fm-spawn.sh also passes this on every Codex launch.
+project_doc_max_bytes = 65536

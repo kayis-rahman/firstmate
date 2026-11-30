@@ -126,6 +126,14 @@
   ],
   "surfaces": [
     {
+      "path": ".agents/plugins/agents-md-part-2/rules/GEMINI.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/plugins/agents-md-part-3/rules/GEMINI.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/afk/SKILL.md",
       "audience": "agent-runtime"
     },

@@ -3070,6 +3070,7 @@ test_codex_permission_modes() {
         assert_contains "$launch" 'notify=' "worker must retain its turn-end notification"
       fi
       assert_contains "$launch" "$flags" "permission selection changed model, effort, or hook flags"
+      assert_contains "$launch" ' -c project_doc_max_bytes=65536 ' "Codex must receive the whole of a large AGENTS.md"
       assert_not_contains "$launch" '--add-dir' "Codex must not grant extra writable directories"
     done
   done

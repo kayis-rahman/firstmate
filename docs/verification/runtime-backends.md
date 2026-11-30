@@ -804,6 +804,30 @@ ok - secondmate busy contract live guard checked every installed harness
 Pi's real parked pane classified `unknown launch-prompt`.
 That is the launch-prompt backstop: the same spawn's record classified `busy fm-spawn` for a non-prompt mid-turn tail, which is what the active-turn gate reads while a turn is in progress.
 
+## Project instruction size limits
+
+Verified 2026-11-30 on macOS arm64 with codex-cli 0.172.0 and agy 1.5.15, against a 51,959-byte `AGENTS.md` in a scratch repository.
+
+| Surface | Result |
+|---|---|
+| `codex debug prompt-input hello` | Instructions end after 32,768 bytes. |
+| Same with `-c project_doc_max_bytes=65536` | All 51,959 bytes. |
+| Tracked `.codex/config.toml`, untrusted checkout | 32,768 bytes: Codex ignores project configuration there. |
+| Tracked `.codex/config.toml`, trusted checkout | All 51,959 bytes. |
+| agy, root `AGENTS.md` only | Ends in `<truncated 27962 bytes>`. |
+| agy, root file plus two `agents-md-part-*` plugins | All three rule blocks inline; every non-blank line of `AGENTS.md` present once the parts' repointed links are restored. |
+
+agy's own guide (`builtin/skills/agy-customizations/docs/rules.md`) states the 24,000-byte per-file cap and a 20,000-token budget for always-on rules, past which a rule becomes a file path pointer.
+In the same probes agy loaded `.agents/plugins/<name>/rules/AGENTS.md`, a root `GEMINI.md`, and `.agents/AGENTS.md`, but not `.agents/rules/*.md` or another file name in a plugin's `rules/`.
+The agy results come from the prompt agy stored for a conversation whose model call was refused for exhausted quota, so no model reply was observed.
+
+```sh
+tests/fm-codex-instructions-live-e2e.test.sh
+FM_AGY_INSTRUCTIONS_LIVE_E2E=1 tests/fm-agy-instructions-live-e2e.test.sh
+```
+
+`tests/fm-agy-rules.test.sh` is the portable half: it refuses stale parts and an `AGENTS.md` larger than the configured Codex size.
+
 ## Codex hook trust
 
 Verified 2026-09-16 on codex-cli 0.151.0, macOS arm64, in a fresh linked worktree of this repository.
