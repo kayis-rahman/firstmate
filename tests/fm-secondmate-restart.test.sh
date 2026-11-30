@@ -486,7 +486,13 @@ case "${rargs[1]:-}" in
     case "${FM_FAKE_SSH_MODE:-ok}" in
       slow-relaunch)
         : > "$FM_FAKE_DIR/remote-relaunch-start"
-        /bin/sleep 2
+        # Hold until the other mate's relaunch overlaps this one rather than for
+        # a fixed time a loaded host can overrun; the bound keeps a serial
+        # implementation failing.
+        for ((i = 0; i < 300; i++)); do
+          [ ! -e "$FM_FAKE_DIR/local-relaunch-during-remote" ] || break
+          /bin/sleep 0.1
+        done
         : > "$FM_FAKE_DIR/remote-relaunch-end"
         ;;
     esac
