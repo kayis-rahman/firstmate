@@ -19,6 +19,7 @@ Pre-existing non-helper or direct-Go binaries in `go/cmd/`:
 
 - `fm-image-gen` (`bin/fm-image-gen.sh`), `fm-discord-relay`, and `fm-discord-pump` already invoke Go directly.
 - `fm-calls` is a direct Go tool with no shell counterpart: `bin/go-pilot/calls` lists the open captain calls Bearings reports, and its package comment owns the usage and output format.
+- `fm-claude-account-choice` is a direct Go tool with no shell counterpart: `bin/fm-spawn.sh` runs `bin/go-pilot/claude-account-choice` under `config/claude-account-policy`, and its package comment owns the usage.
 - `fm-path` (`bin/fm-path-lib.sh`), `fm-line-cap` (`bin/fm-line-cap-lib.sh`), `fm-env-get` (`bin/fm-env-lib.sh`), and `fm-tangle-check` (`bin/fm-tangle-lib.sh`) are sourced libraries whose Go binaries cannot replace shell sourcing, so they remain unlisted for `config/go-pilot` routing.
 
 ## Phase-2 batch selection

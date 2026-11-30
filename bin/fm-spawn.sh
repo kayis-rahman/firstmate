@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait] [--fresh-session] [--lean] [--skill-bundle <name>]...
-#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait] [--fresh-session] [--lean] [--skill-bundle <name>]...
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--captain-approval <words>] [--backend <name>] [--herdr-resume-lock-wait] [--fresh-session] [--lean] [--skill-bundle <name>]...
+#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--captain-approval <words>] [--backend <name>] [--herdr-resume-lock-wait] [--fresh-session] [--lean] [--skill-bundle <name>]...
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
 #   spawn and refused on --scout and --secondmate spawns. Firstmate resolves both
@@ -546,6 +546,15 @@
 #   relaunch reuses the recorded entry unless --account moves it. Without the
 #   list, --account refuses and nothing else changes. docs/configuration.md
 #   owns the contracts.
+#   config/claude-account-policy is the one opt-in exception: a fresh Claude
+#   ship or scout without --account then takes the account
+#   bin/go-pilot/claude-account-choice picks and prints its quota evidence.
+# Spawn approval gate (config/require-spawn-approval, --captain-approval):
+#   Opt-in. While the file exists a fresh ship or scout spawn refuses without
+#   --captain-approval <the captain's words, or where they are recorded>, which
+#   is recorded as approval= in the task record and on the spawned line.
+#   --relaunch keeps the record and secondmate launches are not gated.
+#   docs/configuration.md "Spawn approval gate" owns the contract.
 # Per-secondmate omp profile (config/secondmate-accounts/<id>/omp-profile):
 #   Opt-in, and read only for a local secondmate's own omp agent;
 #   bin/fm-omp-profile-lib.sh owns the file and its refusals. A pinned launch
@@ -1058,6 +1067,8 @@ TRACEPARENT_SET=0
 FRESH_SESSION=0
 ACCOUNT_ARG=
 ACCOUNT_SET=0
+CAPTAIN_APPROVAL=
+CAPTAIN_APPROVAL_SET=0
 LEAN=0
 SKILL_BUNDLES=
 RELAUNCH=0
@@ -1123,6 +1134,10 @@ for a in "$@"; do
     account)
       ACCOUNT_ARG=$a
       ACCOUNT_SET=1
+      ;;
+    captain-approval)
+      CAPTAIN_APPROVAL=$a
+      CAPTAIN_APPROVAL_SET=1
       ;;
     skill-bundle)
       [ -n "$a" ] || {
@@ -1210,6 +1225,11 @@ for a in "$@"; do
     ACCOUNT_ARG=${a#--account=}
     ACCOUNT_SET=1
     ;;
+  --captain-approval) want_value=captain-approval ;;
+  --captain-approval=*)
+    CAPTAIN_APPROVAL=${a#--captain-approval=}
+    CAPTAIN_APPROVAL_SET=1
+    ;;
   --lean) LEAN=1 ;;
   --skill-bundle) want_value="skill-bundle" ;;
   --skill-bundle=*)
@@ -1276,6 +1296,20 @@ fi
   echo "error: --account applies to ships and scouts; secondmate ${POS[0]:-} never launches on a declared account list (a Claude secondmate uses its own config/secondmate-accounts/<id>/claude-account pin)" >&2
   exit 1
 }
+[ "$CAPTAIN_APPROVAL_SET" -eq 0 ] || [ -n "${CAPTAIN_APPROVAL//[[:space:]]/}" ] || {
+  echo "error: --captain-approval requires a non-empty value" >&2
+  exit 1
+}
+case "$CAPTAIN_APPROVAL" in
+*[[:cntrl:]]*)
+  echo "error: --captain-approval must be a single line with no control characters" >&2
+  exit 1
+  ;;
+esac
+[ "$CAPTAIN_APPROVAL_SET" -eq 0 ] || [ "$KIND" != secondmate ] || {
+  echo "error: --captain-approval applies to fresh ship and scout spawns, not a secondmate launch" >&2
+  exit 1
+}
 # A parent-delivered carrier replaces this home's own resolution, so it is
 # refused unless it is a secondmate spawn carrying a strictly valid W3C value.
 # Nothing else may reach the pane's TRACEPARENT export.
@@ -1338,7 +1372,18 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch reuses the task's recorded lean setting and skill bundles; --lean and --skill-bundle cannot override them" >&2
     exit 1
   }
+  [ "$CAPTAIN_APPROVAL_SET" -eq 0 ] || {
+    echo "error: --relaunch keeps the task's recorded approval; --captain-approval applies only to a fresh spawn" >&2
+    exit 1
+  }
 else
+  # Opt-in approval gate (docs/configuration.md "Spawn approval gate"): refused
+  # before anything is provisioned.
+  if [ "$KIND" != secondmate ] && [ "$CAPTAIN_APPROVAL_SET" -eq 0 ] &&
+    { [ -e "$CONFIG/require-spawn-approval" ] || [ -L "$CONFIG/require-spawn-approval" ]; }; then
+    echo "error: config/require-spawn-approval: no new worker without the captain's approval. Say what this worker will do and on which login, wait for the captain's word, then pass --captain-approval '<the captain's words or where they are recorded>'" >&2
+    exit 1
+  fi
   if [ "$KIND" = secondmate ] && { [ "$LEAN" -eq 1 ] || [ -n "$SKILL_BUNDLES" ]; }; then
     echo "error: --lean and --skill-bundle apply only to ship and scout spawns; a secondmate keeps its full tool set" >&2
     exit 1
@@ -2257,6 +2302,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$BASE_BRANCH_SET" -eq 0 ] || shared_args+=(--base-branch "$BASE_BRANCH")
   [ "$HERDR_RESUME_LOCK_WAIT" -eq 0 ] || shared_args+=(--herdr-resume-lock-wait)
   [ "$ACCOUNT_SET" -eq 0 ] || shared_args+=(--account "$ACCOUNT_ARG")
+  [ "$CAPTAIN_APPROVAL_SET" -eq 0 ] || shared_args+=(--captain-approval "$CAPTAIN_APPROVAL")
   [ "$LEAN" -eq 0 ] || shared_args+=(--lean)
   [ -z "$SKILL_BUNDLES" ] || shared_args+=(--skill-bundle "$SKILL_BUNDLES")
   for pair in "${POS[@]}"; do
@@ -3722,6 +3768,9 @@ case "$HARNESS" in
   pi | pi-signed) WORKER_ACCOUNT_BIN=${PI_BIN:-$HARNESS} ;;
   agy) WORKER_ACCOUNT_BIN=${AGY_BIN:-$HARNESS} ;;
 esac
+if [ "$HARNESS" = claude ] && [ "$RELAUNCH" -eq 0 ] && [ -z "$WORKER_ACCOUNT_MATE$WORKER_ACCOUNT_REQUEST" ]; then
+  WORKER_ACCOUNT_REQUEST=$(fm_worker_account_claude_policy "$CONFIG" "$MODEL" "$SCRIPT_DIR/go-pilot/claude-account-choice") || exit 1
+fi
 WORKER_ACCOUNT=$(fm_worker_account_select "$HARNESS" "$CONFIG" "$MODEL" "$WORKER_ACCOUNT_BIN" "$RAW_COMMAND" "$WORKER_ACCOUNT_MATE" "$WORKER_ACCOUNT_REQUEST") || exit 1
 WORKER_ACCOUNT_DECLARED=${WORKER_ACCOUNT%%$'\t'*}
 WORKER_ACCOUNT_ROOT=${WORKER_ACCOUNT#*$'\t'}
@@ -7591,6 +7640,8 @@ preserve_relaunch_meta() {
   echo "model=${MODEL:-default}"
   echo "effort=${EFFORT:-default}"
   [ -z "$DISPATCH_OVERRIDE" ] || printf 'dispatch_override=%s\n' "$DISPATCH_OVERRIDE"
+  # Never a relaunch-owned key: a relaunch preserves the recorded approval.
+  [ -z "$CAPTAIN_APPROVAL" ] || printf 'approval=%s\n' "$CAPTAIN_APPROVAL"
   # The detected OpenCode major, recorded so fm-control sends the exit key this
   # agent's TUI understands. Written only when a version was resolved, so a
   # non-opencode or undetectable task record stays byte-identical.
@@ -8621,6 +8672,8 @@ SPAWN_ACCOUNT=
 [ -z "$WORKER_ACCOUNT" ] || SPAWN_ACCOUNT=" account=$WORKER_ACCOUNT_DECLARED"
 [ -z "$WORKER_ACCOUNT_PROVIDER" ] || SPAWN_ACCOUNT="$SPAWN_ACCOUNT account_provider=$WORKER_ACCOUNT_PROVIDER"
 [ -z "$OMP_PROFILE_PIN" ] || SPAWN_ACCOUNT="$SPAWN_ACCOUNT omp_profile=$OMP_PROFILE_PIN"
+# Last on the spawned line, because it is free text.
+[ -z "$CAPTAIN_APPROVAL" ] || SPAWN_ACCOUNT="$SPAWN_ACCOUNT approval=$CAPTAIN_APPROVAL"
 # Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.
 [ ! -e "$CONFIG/fleet-ledger" ] || [ "$RELAUNCH" -eq 1 ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" dispatched "$ID" "$KIND" "${PROJ_ABS##*/}" "$HARNESS" "$MODEL" || true
 # Opt-in Herdr project groups (docs/herdr-backend.md "Project groups") tag the

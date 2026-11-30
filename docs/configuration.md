@@ -9,7 +9,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | --- | --- |
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
-| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [lean launches and skill bundles](#lean-launches-and-skill-bundles), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [several agy accounts](#several-agy-accounts-configagy-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
+| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [lean launches and skill bundles](#lean-launches-and-skill-bundles), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [soonest-reset account choice](#soonest-reset-account-choice-configclaude-account-policy), [spawn approval gate](#spawn-approval-gate-configrequire-spawn-approval), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [several agy accounts](#several-agy-accounts-configagy-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [Antigravity autocompact](#antigravity-autocompact-configagy-autocompact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
@@ -1929,8 +1929,8 @@ A final newline is optional; a blank line, a relative path, a repeated entry, or
 The list is opt-in: without it, every launch, including the single pin above, behaves exactly as before, and `--account` refuses.
 A home keeps either the list or `config/claude-account`, never both; with both present, every Claude launch refuses.
 
-While the list is present, every Claude ship or scout spawn must name one declared entry with `--account <entry>`.
-Firstmate chooses that entry at dispatch intake under the [`quota-array-dispatch`](../.agents/skills/quota-array-dispatch/SKILL.md) procedure, and [`bin/fm-claude-account-quota.sh`](../bin/fm-claude-account-quota.sh) measures each entry for it by running `quota-axi --provider claude --profile-only` under that entry's own config directory (`~/.claude` for `ordinary`).
+While the list is present, every Claude ship or scout spawn must name one declared entry with `--account <entry>`, unless the opt-in [soonest-reset policy](#soonest-reset-account-choice-configclaude-account-policy) chooses it.
+Without that policy, Firstmate chooses that entry at dispatch intake under the [`quota-array-dispatch`](../.agents/skills/quota-array-dispatch/SKILL.md) procedure, and [`bin/fm-claude-account-quota.sh`](../bin/fm-claude-account-quota.sh) measures each entry for it by running `quota-axi --provider claude --profile-only` under that entry's own config directory (`~/.claude` for `ordinary`).
 Firstmate never picks an entry by default, by file order, or from the ambient account, and never discovers, adds, or copies a login.
 
 The named entry passes the same refusals as a pin before anything launches: its directory must exist, a raw Claude command must not override it, and `claude auth status` must say it is signed in, with the stripped environment and credential unsetting described above.
@@ -1945,6 +1945,30 @@ The list covers Claude ships and scouts only.
 A local secondmate's own agent never draws from it: under a list it needs its own [per-secondmate account pin](#per-secondmate-account-pins), and `--account` refuses for every secondmate, local or remote.
 Other runners ignore the list, and `--account` refuses for them unless their own list exists, such as [`config/codex-accounts`](#several-codex-accounts-configcodex-accounts) or [`config/agy-accounts`](#several-agy-accounts-configagy-accounts).
 Like the single pin, the list is not inherited into secondmate homes.
+
+#### Soonest-reset account choice (config/claude-account-policy)
+
+Create `config/claude-account-policy` containing `soonest-reset` to have the spawn choose the account itself.
+It applies only to a fresh Claude ship or scout spawn in a home whose `config/claude-accounts` declares more than one account, and only when no `--account` is given; an explicit `--account` always wins.
+Relaunches, secondmates, and homes without the file behave as described above, and the file is not inherited into secondmate homes.
+
+The spawn reads every declared account once with `quota-axi --provider claude --full --json`, naming each root in `QUOTA_AXI_CLAUDE_PROFILES` (`ordinary` is the default login with `CLAUDE_CONFIG_DIR` unset) and unsetting the same ambient credentials a launch unsets.
+It chooses the account whose weekly window resets soonest among those with quota left, where an account is at its limit when its account-wide quota, or a window for the launch model, has nothing remaining; ties go to file order.
+The spawn output prints each account's weekly remaining percentage, weekly reset, and usable remaining percentage, then the chosen entry, which then passes the same checks and is recorded the same way as a named one.
+
+The spawn refuses, printing those readings, when any declared account's quota cannot be read (no lane, a reading that is not fresh, or a missing weekly percentage or reset) or when every account is at its limit.
+quota-axi renews an expired session only for the default login, so another account can read as unreadable until its own Claude session refreshes it; `--account` still launches meanwhile.
+Any other content in the file refuses.
+The chooser is a Go program that [`bin/fm-go-pilot-build.sh`](../bin/fm-go-pilot-build.sh) builds; the spawn refuses with that command when the build is missing.
+
+## Spawn approval gate (config/require-spawn-approval)
+
+While `config/require-spawn-approval` exists in a home, a fresh ship or scout spawn refuses before provisioning anything unless it carries `--captain-approval '<the captain's words, or where they are recorded>'`.
+The file's content is ignored, and without it spawns behave as before.
+The value must be one non-empty line; it is recorded as `approval=` in the task record and ends the spawned line, and one value covers every pair of a batch spawn.
+A `--relaunch` of an existing task is not gated, keeps its recorded approval, and refuses the flag; secondmate launches are not gated and refuse it too.
+The gate enforces that an approval is stated and recorded, not that it is genuine.
+It is per home and not inherited into secondmate homes, so create it in each home that should enforce it.
 
 ### Several agy accounts (config/agy-accounts)
 

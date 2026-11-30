@@ -327,6 +327,39 @@ fm_worker_account_relaunch_request() {
   printf '%s\n' "$recorded"
 }
 
+# fm_worker_account_claude_policy <config-dir> <model> <chooser>
+# The opt-in choice for a fresh Claude ship or scout that named no --account.
+# With config/claude-account-policy holding `soonest-reset` and more than one
+# declared account, prints the entry <chooser> (the fm-claude-account-choice
+# build) picks; its evidence and refusals go to stderr. Prints nothing and
+# returns 0 without the file or with fewer than two accounts, so the ordinary
+# selection and its refusals apply. docs/configuration.md owns the contract.
+fm_worker_account_claude_policy() {
+  local config=$1 model=$2 chooser=$3 file="$1/claude-account-policy" listed entry
+  local -a entries=()
+  [ -e "$file" ] || [ -L "$file" ] || return 0
+  { [ -f "$file" ] && [ -r "$file" ] && [ "$(cat "$file")" = soonest-reset ]; } || {
+    echo "error: config/claude-account-policy must be a readable file holding 'soonest-reset': $file" >&2
+    return 1
+  }
+  listed=$(fm_worker_account_list claude "$config") || return 1
+  case "$listed" in
+  *$'\n'*) ;;
+  *) return 0 ;;
+  esac
+  [ -x "$chooser" ] || {
+    echo "error: config/claude-account-policy needs $chooser; build it with bin/fm-go-pilot-build.sh, or name one account with --account" >&2
+    return 1
+  }
+  while IFS= read -r entry; do
+    entries+=("$entry")
+  done <<< "$listed"
+  [ "$model" != default ] || model=
+  # Ambient credentials are shed as at launch, so each reading is a stored login's.
+  # shellcheck disable=SC2046  # The shed prefix is a word list.
+  $(fm_worker_account_shed claude) "$chooser" --model "$model" -- "${entries[@]}"
+}
+
 # fm_worker_account_pi_provider <model>
 # Prints the provider an explicit Pi --model <provider>/<id> names. Returns 1,
 # silently, for anything else, so no caller can fall back to a guess.

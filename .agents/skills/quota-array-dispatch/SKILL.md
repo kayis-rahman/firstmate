@@ -50,6 +50,7 @@ Apply the three gates below to each account's rows, taking a projected runway's 
 A genuine tie or no rankable account is the same terminal case as below: decide in the open from the rows or ask the captain, never by file order.
 Account for every declared account in the rationale, including unmeasured ones.
 A typed-resolver `clear` profile for a runner with a declared list still needs this step's `--account`.
+A Claude spawn in a home with `config/claude-account-policy` is the exception: omit `--account` and let the spawn choose ([`docs/configuration.md`](../../../docs/configuration.md#soonest-reset-account-choice-configclaude-account-policy)), unless the captain named the account.
 The account is chosen once, at intake: a relaunch keeps the recorded one, and only an explicit `--account` relaunch moves a task ([`docs/configuration.md`](../../../docs/configuration.md#several-claude-accounts-configclaude-accounts) owns the contract and its [Codex specifics](../../../docs/configuration.md#several-codex-accounts-configcodex-accounts)).
 
 ## Read the default TOON

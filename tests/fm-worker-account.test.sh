@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Behavior tests for the opt-in per-home worker account pin
-# (config/claude-account, config/pi-account) and the declared account lists
-# (config/claude-accounts, config/codex-accounts; bin/fm-worker-account-lib.sh).
+# (config/claude-account, config/pi-account), the declared account lists
+# (config/claude-accounts, config/codex-accounts; bin/fm-worker-account-lib.sh),
+# the soonest-reset choice (config/claude-account-policy), and the spawn
+# approval gate (config/require-spawn-approval).
 #
 # Each case drives the real fm-spawn.sh through the shared fake tmux, which
 # records the launch command, then runs that command in a synthetic pane whose
@@ -877,6 +879,159 @@ test_codex_account_list_leaves_secondmates_alone() {
   pass "a Codex list never chooses a secondmate's account and refuses --account for one"
 }
 
+# policy_code_root: this checkout's bin/ linked into a private code root with a
+# freshly built chooser, so no case depends on or writes bin/go-pilot here.
+policy_code_root() {
+  CODE="$TMP_ROOT/code"
+  [ ! -x "$CODE/bin/go-pilot/claude-account-choice" ] || return 0
+  local entry
+  mkdir -p "$CODE/bin/go-pilot" "$CODE/.agents/skills"
+  # The publication gate compares each project's history with the code root's.
+  git -C "$CODE" init -q
+  git -C "$CODE" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m code-root
+  for entry in "$ROOT"/bin/*; do
+    [ "${entry##*/}" = go-pilot ] || ln -s "$entry" "$CODE/bin/${entry##*/}"
+  done
+  (cd "$ROOT/go" && go build -o "$CODE/bin/go-pilot/claude-account-choice" ./cmd/fm-claude-account-choice) ||
+    fail "go build of go/cmd/fm-claude-account-choice failed"
+}
+
+# fake_claude_quota <first-week%> <first-reset> <second-week%> <second-reset> [second-state]
+# A fake quota-axi answering one lane for each of $CASE/first and $CASE/second,
+# recording the arguments and profile environment it was read with.
+fake_claude_quota() {
+  local lanes
+  lanes=$(jq -cn --arg first "$CASE/first" --arg second "$CASE/second" \
+    --argjson w1 "$1" --arg r1 "$2" --argjson w2 "$3" --arg r2 "$4" --arg s2 "${5:-fresh}" '
+    def lane($path; $week; $reset; $state): {provider: "claude",
+      accountLocator: {kind: "config-dir", path: $path, keychainService: "Claude Code-credentials-0000aaaa"},
+      state: {status: $state, stale: false},
+      windows: [{id: "seven_day", percentRemaining: $week, resetsAt: $reset}],
+      quotaSemantics: {effectiveAvailability: [{scope: "all_models", status: "known", effectivePercentRemaining: $week}]}};
+    {schemaVersion: 6, providers: [lane($first; $w1; $r1; "fresh"), lane($second; $w2; $r2; $s2)]}')
+  printf '%s\n' "$lanes" > "$CASE/quota.json"
+  cat > "$FAKEBIN/quota-axi" <<SH
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s\n' "\$*" "\${QUOTA_AXI_CLAUDE_PROFILES-unset}" "\${CLAUDE_CONFIG_DIR-unset}" "\${ANTHROPIC_API_KEY-unset}" >> '$CASE/quota-reads'
+cat '$CASE/quota.json'
+SH
+  chmod +x "$FAKEBIN/quota-axi"
+}
+
+new_policy_case() {
+  new_case "$1" claude
+  signed_in_claude_root "$CASE/first"
+  signed_in_claude_root "$CASE/second"
+  declare_accounts "$CASE/first" "$CASE/second"
+  printf 'soonest-reset\n' > "$HOME_DIR/config/claude-account-policy"
+}
+
+test_account_policy_picks_the_soonest_reset() {
+  local out rc id=acct-policy ROOT=$CODE
+  new_policy_case policy
+  fake_claude_quota 60 2030-01-09T00:00:00Z 40 2030-01-05T00:00:00Z
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "a spawn under the policy should choose an account: $out"
+  assert_contains "$out" "account=$CASE/first week_remaining=60% week_resets=2030-01-09T00:00:00Z" "evidence for the first account"
+  assert_contains "$out" "account=$CASE/second week_remaining=40% week_resets=2030-01-05T00:00:00Z" "evidence for the second account"
+  assert_contains "$out" "chosen=$CASE/second" "the soonest weekly reset should win"
+  assert_grep "account=$CASE/second" "$HOME_DIR/state/$id.meta" "the task record should carry the chosen account"
+  [ "$(cat "$CASE/quota-reads")" = "--provider claude --full --json|$CASE/first:$CASE/second|unset|unset" ] ||
+    fail "one read should cover every declared root with ambient selectors shed: $(cat "$CASE/quota-reads")"
+  run_pane
+  assert_grep "CLAUDE_CONFIG_DIR=$CASE/second" "$CASE/claude-worker" "the worker should run under the chosen account"
+
+  fake_claude_quota 60 2030-01-09T00:00:00Z 0 2030-01-05T00:00:00Z
+  out=$(spawn_ship "$id-fallback"); rc=$?
+  expect_code 0 "$rc" "an exhausted soonest account should fall back: $out"
+  assert_contains "$out" "week_resets=2030-01-05T00:00:00Z usable_remaining=0% (at its limit)" "the exhausted reading is shown"
+  assert_grep "account=$CASE/first" "$HOME_DIR/state/$id-fallback.meta" "the other account is the fallback"
+
+  : > "$CASE/quota-reads"
+  out=$(spawn_ship "$id-explicit" --account "$CASE/second"); rc=$?
+  expect_code 0 "$rc" "an explicit --account should still win: $out"
+  assert_grep "account=$CASE/second" "$HOME_DIR/state/$id-explicit.meta" "the named account is used"
+  [ ! -s "$CASE/quota-reads" ] || fail "an explicit --account must not read quota"
+  pass "the soonest-reset policy picks by weekly reset, falls back at a limit, and yields to --account"
+}
+
+test_account_policy_refusals() {
+  local out rc id=acct-policy-bad ROOT=$CODE
+  new_policy_case policy-refusals
+  fake_claude_quota 60 2030-01-09T00:00:00Z 40 2030-01-05T00:00:00Z error
+  out=$(spawn_ship "$id-unreadable"); rc=$?
+  expect_code 1 "$rc" "an unreadable account must refuse: $out"
+  assert_refused_before_launch "$id-unreadable" "$out" "account=$CASE/second unreadable: state=error"
+  assert_contains "$out" "account=$CASE/first week_remaining=60%" "the readable account's numbers are still shown"
+  fake_claude_quota 0 2030-01-09T00:00:00Z 0 2030-01-05T00:00:00Z
+  out=$(spawn_ship "$id-limit"); rc=$?
+  expect_code 1 "$rc" "no quota anywhere must refuse"
+  assert_refused_before_launch "$id-limit" "$out" "every declared account is at its limit"
+  printf '#!/usr/bin/env bash\necho boom >&2\nexit 1\n' > "$FAKEBIN/quota-axi"
+  out=$(spawn_ship "$id-broken"); rc=$?
+  expect_code 1 "$rc" "a failed quota read must refuse"
+  assert_refused_before_launch "$id-broken" "$out" "no readable JSON snapshot"
+  printf 'max-first\n' > "$HOME_DIR/config/claude-account-policy"
+  out=$(spawn_ship "$id-unknown"); rc=$?
+  expect_code 1 "$rc" "an unknown policy must refuse"
+  assert_refused_before_launch "$id-unknown" "$out" "must be a readable file holding 'soonest-reset'"
+  printf 'soonest-reset\n' > "$HOME_DIR/config/claude-account-policy"
+  declare_accounts "$CASE/first"
+  out=$(spawn_ship "$id-single"); rc=$?
+  expect_code 1 "$rc" "a one-entry list keeps today's refusal"
+  assert_refused_before_launch "$id-single" "$out" "must name one with --account"
+  pass "the policy refuses unreadable, exhausted, or unknown input instead of guessing"
+}
+
+test_spawn_approval_gate() {
+  local out rc id=approval words="captain 2026-11-30: yes, start it"
+  new_case approval claude
+  : > "$HOME_DIR/config/require-spawn-approval"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "a gated ship spawn without approval must refuse"
+  assert_refused_before_launch "$id" "$out" "no new worker without the captain's approval"
+  fm_test_spawn_brief "$HOME_DIR" "$id-scout"
+  out=$(fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id-scout" "$PROJ" --scout); rc=$?
+  expect_code 1 "$rc" "a gated scout spawn without approval must refuse"
+  assert_refused_before_launch "$id-scout" "$out" "no new worker without the captain's approval"
+  out=$(spawn_ship "$id" --captain-approval '   '); rc=$?
+  expect_code 1 "$rc" "a blank approval must refuse"
+  assert_refused_before_launch "$id" "$out" "--captain-approval requires a non-empty value"
+  out=$(spawn_ship "$id" --captain-approval $'yes\nkind=secondmate'); rc=$?
+  expect_code 1 "$rc" "a multi-line approval must refuse"
+  assert_refused_before_launch "$id" "$out" "single line"
+  out=$(spawn_ship "$id" --captain-approval "$words"); rc=$?
+  expect_code 0 "$rc" "an approved spawn should launch: $out"
+  assert_grep "approval=$words" "$HOME_DIR/state/$id.meta" "the approval should be recorded"
+  assert_contains "$out" " approval=$words" "the spawned line should print the approval"
+  out=$(fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id" --relaunch --captain-approval "$words"); rc=$?
+  expect_code 1 "$rc" "--captain-approval on a relaunch must refuse"
+  assert_contains "$out" "--relaunch keeps the task's recorded approval" "the relaunch refusal should say why"
+  out=$(fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id" --relaunch); rc=$?
+  assert_not_contains "$out" "no new worker without" "a relaunch is never gated"
+  pass "config/require-spawn-approval refuses unapproved ship and scout spawns and records an approved one"
+}
+
+test_secondmate_spawn_is_not_gated() {
+  local out rc
+  new_case approval-secondmate claude
+  printf '%s\n' ordinary > "$HOME_DIR/config/claude-account"
+  signed_in_claude_root "$HOME_DIR/user-home/.claude"
+  : > "$HOME_DIR/config/require-spawn-approval"
+  out=$(spawn_account_secondmate approval-sm); rc=$?
+  expect_code 0 "$rc" "a secondmate charter launch is not gated: $out"
+  pass "a secondmate launch needs no approval"
+}
+
+if command -v go >/dev/null 2>&1; then
+  policy_code_root
+  test_account_policy_picks_the_soonest_reset
+  test_account_policy_refusals
+else
+  echo "# skip account policy cases: go toolchain not installed"
+fi
+test_spawn_approval_gate
+test_secondmate_spawn_is_not_gated
 test_secondmate_account_override
 test_secondmate_account_refusals
 test_remote_secondmate_account_override_refuses_locally
