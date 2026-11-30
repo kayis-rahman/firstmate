@@ -1201,7 +1201,24 @@ test_land_waits_for_an_action_under_way() {
   pass "a merge-time cleanup waits for a relaunch of the same lane that is under way"
 }
 
+test_lease_and_triggers_serve_the_pane_park() {
+  local w out head
+  w=$(make_world pane-helpers "$GH_URL")
+  head=$(cat "$w/head")
+  [ "$(run_park "$w" lease lane)" = yes ] || fail "lease did not report a leased slot"
+  grep -qF 'lease 3 --lease-holder lane' "$w/treehouse.log" || fail "lease did not name the slot and holder"
+  gh_fixture "$w/gh.1.json" decision=CHANGES_REQUESTED
+  out=$(run_park "$w" triggers "$GH_URL" "" "$(date +%s)") || fail "triggers failed"
+  [ "$(printf '%s\n' "$out" | head -1)" = "$head" ] || fail "triggers did not print the PR head: $out"
+  [ "$(printf '%s\n' "$out" | tail -n +2 | jq -r '.state + " " + (.triggers | join(";"))')" = "open changes were requested" ] \
+    || fail "unexpected triggers: $out"
+  out=$(run_park "$w" triggers "$GH_URL" 0000000000000000000000000000000000000001 "$(date +%s)") || fail "triggers failed"
+  case "$out" in *"the head moved to"*) ;; *) fail "a moved head was not a trigger: $out" ;; esac
+  pass "lease and triggers expose the park lease and one PR's relaunch triggers"
+}
+
 fm_test_run \
+  test_lease_and_triggers_serve_the_pane_park \
   test_github_gate_clean_and_each_unclean_condition \
   test_github_gate_refuses_until_every_required_check_reports \
   test_github_gate_waits_for_review_bots_or_quiet_window \

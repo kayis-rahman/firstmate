@@ -950,6 +950,9 @@ recorded_windows() {
   local meta w seen=
   for meta in "$STATE"/*.meta; do
     [ -e "$meta" ] || continue
+    # A pane bin/fm-pane-park.sh closed after its agent exited is gone on
+    # purpose; that script owns its steers and relaunch.
+    [ ! -e "${meta%.meta}.pane-park" ] || continue
     w=$(fm_backend_target_of_meta "$meta")
     [ -n "$w" ] || continue
     case "$seen" in

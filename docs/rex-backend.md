@@ -117,6 +117,14 @@ Spawning, reclaiming, and that retirement share one home-wide lock (`state/.rex-
 `bin/fm-control.sh` `exit` and `relaunch` work on Rex; [`agent-control.md`](agent-control.md#reclaiming-a-task-whose-endpoint-is-gone) owns the recorded-server absence proof, stopped-server recovery, reclaim placement, and reclaim-only shell-husk cleanup.
 An ordinary spawn refuses any block carrying the task's scoped label.
 
+## Exited workers
+
+A Rex task tab is a login shell that spawn drives, so a worker whose agent exits would otherwise leave a bare prompt behind.
+[`bin/fm-pane-park.sh`](../bin/fm-pane-park.sh), run by the watcher's check sweep, closes that pane once the exit is stable and nothing would be lost: the local copy stays leased to the task, and an uncommitted change, an unread steer, or a program still running under the shell keeps the pane open and is reported.
+The worker comes back in a fresh pane on its next steer, on new review activity for its PR, or on an explicit `bin/fm-control.sh <id> relaunch`.
+The same sweep closes a session this home created whose only pane is an idle shell no task names.
+The script's header owns the exact conditions and records.
+
 ## Attention marks
 
 Opt-in: with `config/rex-status-marks` set to `on`, the captain sees which worker needs them from Rex itself.
@@ -171,6 +179,7 @@ Naming `rex` in `config/wedge-alarm` adds an opt-in wedge alarm on Firstmate's o
 - A Rex server stop kills every task's agent process.
   A restarted server restores the sessions themselves on the same endpoint and state directory, with each block returning as a fresh login shell preserving its working directory.
   Liveness relaunches the dead agent into the restored session; when a session genuinely does not come back, recovery proves the task gone and reclaims it into a fresh tab.
+  A dead ship or scout pane that nothing has relaunched is closed as described in [Exited workers](#exited-workers).
 - The viewport is derived, not read directly, as described above.
 - Only harnesses that report OSC 7501 contribute native busy evidence; the others are classified from their own lifecycle and rendered footer.
 - Command Code is refused on Rex until it is live-verified there, and Cursor Agent is not yet live-verified on Rex.

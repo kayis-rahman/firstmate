@@ -52,6 +52,8 @@
 # ordinary record by the worker's acknowledgement move into handled/.
 # bin/fm-task-inbox-lib.sh owns the record format, doorbell line, and retry and
 # escalation policy for ordinary and fire-and-forget records.
+# A task whose pane bin/fm-pane-park.sh closed after its agent exited gets no
+# ring: the send records the steer, starts that worker's relaunch, and exits 0.
 # On pane backends, the composer pre-check before the ring is ADVISORY only: when
 # the composer visibly holds pending text the ring is skipped with a notice and
 # the watcher re-rings an ordinary record later; no composer verdict is
@@ -528,6 +530,8 @@ fm_send_idle_steer_guard() {
   [ -n "$TARGET_SELECTOR" ] && [ -n "$TARGET_META" ] || return 0
   [ "$TARGET_BACKEND" != remote ] && [ "$MARK_FROM_FIRSTMATE" != 1 ] && [ -z "$FIRE_AND_FORGET_ID" ] || return 0
   id=$(fm_send_id_from_meta "$TARGET_META")
+  # A closed-pane worker comes back fresh, so there is no cold cache to protect.
+  [ ! -e "$STATE/$id.pane-park" ] || return 0
   limit=$(fm_send_idle_limit)
   [ -f "$STATE/$id.turn-ended" ] || return 0
   case "$(fm_busy_record_read "$STATE" "$id" 2>/dev/null || true)" in busy\ *) return 0 ;; esac
@@ -1308,6 +1312,17 @@ else
     if [ -n "$RESOLVE_KEYS" ]; then
       fm_send_close_resolved_keys "$RESOLVE_ANSWER_TEXT" || exit 1
       fm_send_feed_resolved_holds "$RESOLVE_ANSWER_TEXT" || exit 1
+    fi
+    # A worker whose pane was closed after its agent exited has nothing to
+    # ring: bring it back (bin/fm-pane-park.sh). The record is the delivery.
+    if [ -e "$STATE/$INBOX_TASK_ID.pane-park" ]; then
+      if FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-pane-park.sh" wake "$INBOX_TASK_ID" \
+        --reason "an instruction is waiting in your steering inbox"; then
+        echo "fm-send: $INBOX_TASK_ID's pane was closed after its agent exited; the steer is durably recorded at $INBOX_RECORD and the worker is being relaunched in a fresh pane" >&2
+      else
+        echo "fm-send: $INBOX_TASK_ID's pane was closed after its agent exited; the steer is durably recorded at $INBOX_RECORD, but its relaunch could not be started (the next check sweep retries, or run bin/fm-pane-park.sh resume)" >&2
+      fi
+      exit 0
     fi
     # Ring the doorbell, best-effort: no ring outcome changes the exit status,
     # because the watcher owns loss detection from here, either through its

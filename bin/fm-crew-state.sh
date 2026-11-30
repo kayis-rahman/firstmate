@@ -24,7 +24,7 @@
 # Output is one stable, parseable, token-tight line firstmate can read every
 # heartbeat:
 #
-#   state: <working|parked|done|blocked|paused|failed|unknown> · source: <run-step|pane|status-log|remote-endpoint|review-park|none> · <detail> [· steer: <unread age=Ns|acked>]
+#   state: <working|parked|done|blocked|paused|failed|unknown> · source: <run-step|pane|status-log|remote-endpoint|review-park|pane-park|none> · <detail> [· steer: <unread age=Ns|acked>]
 #
 # A run-step reading whose run came from inventory selection ends its detail
 # with a `run: <id>` field naming that run, and a terminal one appends
@@ -37,7 +37,10 @@
 # Logic, numbered for reference; rules 2b and 3 each record that rule 3's
 # status-log reconciliation is applied before rule 2b. A lane parked on review
 # by bin/fm-park.sh short-circuits after the worktree check: paused, or blocked
-# when its relaunch failed.
+# when its relaunch failed. With no attributed run, a lane whose pane
+# bin/fm-pane-park.sh closed reports its last declaration from source pane-park
+# (done stays gated), unknown when it declared no final state, or blocked when
+# its relaunch failed.
 #   1. Resolve worktree + backend target + kind from state/<id>.meta. A meta
 #      recording remote_host= is a remote secondmate: its worktree and endpoint
 #      live on that host, so the local worktree and pane reads are skipped and
@@ -1556,6 +1559,23 @@ fi
 # verdict reports unknown rather than trusting a possibly-stale status log as
 # the current state.
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
+# A pane bin/fm-pane-park.sh closed after the agent exited is expected to be
+# gone: the worker's last declaration stands.
+PANE_PARK_RECORD=$STATE/$ID.pane-park
+if [ -f "$PANE_PARK_RECORD" ] && [ -z "$(fm_meta_get "$PANE_PARK_RECORD" pending)" ]; then
+  if [ -n "$(fm_meta_get "$PANE_PARK_RECORD" error)" ]; then
+    emit blocked pane-park "pane closed after the agent exited, and its relaunch failed - run bin/fm-pane-park.sh resume"
+  fi
+  PANE_PARK_NOTE="pane closed after the agent exited; saved work kept, relaunches on its next instruction"
+  [ "$LOG_VERB" != "done" ] || emit_ship_status_done "$PANE_PARK_NOTE"
+  LOG_STATE=unknown
+  [ -z "$LOG_VERB" ] || LOG_STATE=$(map_log_state "$LOG_LINE")
+  case "$LOG_STATE" in
+    parked|blocked|paused|failed)
+      emit "$LOG_STATE" pane-park "$(status_line_note "$LOG_LINE")${SEP}$PANE_PARK_NOTE" ;;
+    *) emit unknown pane-park "agent exited without a final report${SEP}$PANE_PARK_NOTE" ;;
+  esac
+fi
 if ! pane_readable "$BACKEND_TARGET"; then
   # A failed probe is not itself evidence the pane is gone: the herdr CLI can
   # error or stall under load, and tmux can fail to be executed at all (a

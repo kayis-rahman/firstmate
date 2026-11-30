@@ -14,6 +14,9 @@ A stale or dead-endpoint report for a worker whose pull request has already land
 
 A lane parked on review (`bin/fm-crew-state.sh` reads `source: review-park`) stopped its agent on purpose and is not a recovery case; relaunch it only through `bin/fm-park.sh resume`.
 
+A lane whose pane was closed after its agent exited (`source: pane-park`, or `state/<id>.pane-park` exists) keeps its work and comes back on its next steer, so it is not a recovery case while it waits.
+When it reads `blocked`, or `unknown` because the agent exited without a final report, bring it back with `bin/fm-pane-park.sh resume <id> --reason <text>`.
+
 Follow the crew-hosted Lavish board contract in [`docs/configuration.md`](../../../docs/configuration.md#crew-hosted-lavish-review-boards) when recovering a worker that hosts a board.
 
 Interrupt, stop, and relaunch a worker through `bin/fm-control.sh <task-id> interrupt|exit|relaunch`, which resolves the recorded runtime itself, verifies each action, and never tears down or discards anything ([`docs/agent-control.md`](../../../docs/agent-control.md)).

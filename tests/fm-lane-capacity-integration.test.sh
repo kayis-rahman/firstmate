@@ -9,7 +9,7 @@
 # Deterministic cases inject their memory reading through the probe seams the
 # unit suites use, so they pass on any host whatever its free memory: on macOS
 # a fake sysctl answers hw.memsize and kern.memorystatus_level (every other key
-# goes to the real sysctl), and on Linux FM_PROC_ROOT_OVERRIDE points at a tree
+# goes to the real sysctl) and a fake vm_stat reports no swap-ins, and on Linux FM_PROC_ROOT_OVERRIDE points at a tree
 # whose meminfo is a fixture and whose other entries link to the real /proc
 # (process ids are left out, so identity checks fall back to ps), and a failing
 # powershell.exe keeps a WSL2 run off the live Windows host view. They also
@@ -146,6 +146,9 @@ case "\${2:-}" in
 esac
 SH
   chmod +x "$fakebin/sysctl"
+  # No swapping, so a busy host's real swap-in rate never closes the swap gate.
+  printf '#!/usr/bin/env bash\necho "Swapins: 0."\n' > "$fakebin/vm_stat"
+  chmod +x "$fakebin/vm_stat"
   mkdir -p "$case_dir/proc"
   if [ -d /proc ] && [ -r /proc/loadavg ]; then
     for e in /proc/*; do
@@ -382,7 +385,7 @@ test_idle_reclaim_from_real_workers() {
   h="$c/home"
   # The real process table and real memory: this case judges real workers, never room.
   : > "$c/real-processes"
-  rm -f "$c/fakebin/sysctl"
+  rm -f "$c/fakebin/sysctl" "$c/fakebin/vm_stat"
   printf 'auto\n' > "$h/config/lane-capacity"
   mkdir -p "$c/wt-idle" "$c/wt-busy"
   now=$(date +%s)

@@ -4231,6 +4231,7 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
   "$STATE/$ID.claude-settings.json" "$STATE/$ID.devin-config.json" \
   "$STATE/$ID.polytoken-busy.sh" "$STATE/$ID.pr-register-refused" \
   "$STATE/$ID.review-park" "$STATE/.review-park-closed-$ID" \
+  "$STATE/$ID.pane-park" "$STATE/.pane-park-seen-$ID" "$STATE/.pane-park-$ID.lock" \
   "$STATE/$ID.pr-register-timed-out" \
   "$STATE/$ID.compact-adviser.jsonl" \
   "$STATE/.agy-autocompact-offset-$ID" \

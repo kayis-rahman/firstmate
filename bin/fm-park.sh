@@ -11,6 +11,8 @@
 #   fm-park.sh tick
 #   fm-park.sh list
 #   fm-park.sh run <task-id> park|resume|land [<args>...]   (internal)
+#   fm-park.sh lease <task-id>                              (internal)
+#   fm-park.sh triggers <pr-url> <head|''> <since>          (internal)
 #
 # gate is read-only: one fresh forge read of the task's recorded pr= (GitHub
 # through one gh GraphQL read, GitLab through glab api for the merge request and
@@ -96,8 +98,13 @@
 # after the merge outcome is recorded, also when bin/fm-pr-merge.sh recorded it
 # first, which makes the watcher the one owner of a merged lane's teardown.
 #
-# tick is what bin/fm-watch.sh runs every check interval. With
-# neither config/auto-land nor config/park-on-review, and no park record, it exits
+# lease and triggers serve bin/fm-pane-park.sh: lease takes the park lease
+# described above (prints yes, or no for a copy that is not a Treehouse slot),
+# and triggers reads one PR's relaunch triggers.
+#
+# tick is what bin/fm-watch.sh runs every check interval. It first runs
+# bin/fm-pane-park.sh sweep, which returns at once in a home with no Rex
+# record. With neither config/auto-land nor config/park-on-review, and no park record, it exits
 # after those file tests. Otherwise, holding state/.review-park-tick.lock (a
 # held lock exits silently):
 #   - pending merged-lane cleanup requests (state/<id>.review-park-land) are
@@ -748,6 +755,20 @@ cmd_land() {
   esac
 }
 
+# --- exited-worker panes ---------------------------------------------------
+
+# triggers <pr-url> <head|""> <since> prints the head the triggers were read
+# against (the PR's current one for an empty argument), then the same JSON the
+# parked-lane watch decides from.
+cmd_triggers() {
+  local snap head=${2-}
+  [ "$#" -eq 3 ] || die "usage: fm-park.sh triggers <pr-url> <head|''> <since>" 2
+  snap=$(snapshot "$1") || return 1
+  [ -n "$head" ] || head=$(printf '%s' "$snap" | jq -r .head)
+  printf '%s\n' "$head"
+  printf '%s' "$snap" | jq -c --arg head "$head" --argjson parked "$3" "$TRIGGER_PROGRAM"
+}
+
 # --- detached action -------------------------------------------------------
 
 cmd_run() {
@@ -865,6 +886,9 @@ visit_lanes() {  # <cursor> <visit> <id>...
 cmd_tick() {
   local rec id meta any=0
   local -a parked=() unparked=()
+  # Exited-worker panes (bin/fm-pane-park.sh), first so its outcome lines go
+  # out with this tick's.
+  fm_run_timed 60 "$SCRIPT_DIR/fm-pane-park.sh" sweep >/dev/null 2>&1 || true
   for rec in "$STATE"/*.review-park "$STATE"/*.review-park-land "$STATE"/.review-park-report-*; do [ -e "$rec" ] && any=1 && break; done
   [ "$any" = 1 ] || [ -e "$CONFIG/park-on-review" ] || [ -e "$CONFIG/auto-land" ] || return 0
   command -v jq >/dev/null 2>&1 || return 0
@@ -926,6 +950,8 @@ cmd_list() {
 
 case "${1:-}" in
   idle-check) shift; agent_idle "${1:?}" ;;
+  lease) shift; slot_lease "${1:?}" ;;
+  triggers) shift; cmd_triggers "$@" ;;
   -h|--help) usage ;;
   gate) shift; cmd_gate "$@" ;;
   park) shift; cmd_park "$@" ;;

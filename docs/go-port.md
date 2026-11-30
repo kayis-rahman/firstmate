@@ -20,6 +20,7 @@ Pre-existing non-helper or direct-Go binaries in `go/cmd/`:
 - `fm-image-gen` (`bin/fm-image-gen.sh`), `fm-discord-relay`, and `fm-discord-pump` already invoke Go directly.
 - `fm-calls` is a direct Go tool with no shell counterpart: `bin/go-pilot/calls` lists the open captain calls Bearings reports, and its package comment owns the usage and output format.
 - `fm-claude-account-choice` is a direct Go tool with no shell counterpart: `bin/fm-spawn.sh` runs `bin/go-pilot/claude-account-choice` under `config/claude-account-policy`, and its package comment owns the usage.
+- `fm-pane-park` (`bin/fm-pane-park.sh`) is new Go logic behind a shell entry point that builds it and exposes the shell owners it calls.
 - `fm-path` (`bin/fm-path-lib.sh`), `fm-line-cap` (`bin/fm-line-cap-lib.sh`), `fm-env-get` (`bin/fm-env-lib.sh`), and `fm-tangle-check` (`bin/fm-tangle-lib.sh`) are sourced libraries whose Go binaries cannot replace shell sourcing, so they remain unlisted for `config/go-pilot` routing.
 
 ## Phase-2 batch selection
@@ -228,6 +229,7 @@ Known differences from the shell path:
 | bin/fm-operational-input.sh | 435 | executed | helper | shell |
 | bin/fm-osc7501.sh | 640 | executed | helper | shell |
 | bin/fm-parent-channel-lib.sh | 197 | sourced | library | shell |
+| bin/fm-pane-park.sh | 126 | executed | later-ops | direct-go (glue only) |
 | bin/fm-park.sh | 938 | executed | later-ops | shell |
 | bin/fm-path-lib.sh | 39 | sourced | library | pilot-only (sourced lib, not routed) |
 | bin/fm-peek.sh | 46 | executed | helper | shell |
