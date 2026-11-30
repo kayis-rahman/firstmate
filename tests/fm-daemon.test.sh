@@ -1571,6 +1571,8 @@ test_housekeeping_overdue_queue_failure_resume_discards() {
   original_enqueue=$(declare -f escalate_add)
   for event in working paused; do
     for route in housekeeping signal stale; do
+      # The stubs below are called by the daemon, and route is only read in here.
+      # shellcheck disable=SC2031,SC2329
       (
         dir=$(make_supercase "overdue-resume-$event-$route")
         arm_pause_ceiling "$dir"
