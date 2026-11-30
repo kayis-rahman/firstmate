@@ -45,7 +45,7 @@ Next candidates, with the reason each waits:
 
 ## Helper parity results
 
-Each picked helper passed its full `tests/` suite in both default shell mode and scratch `config/go-pilot` Go mode, plus Go unit tests (`go test ./...`).
+Each picked helper passed its `tests/` suites in both default shell mode and scratch `config/go-pilot` Go mode, plus Go unit tests (`go test ./...`).
 
 | Tool | Test suite | Shell passes | Go-pilot passes | Go unit tests | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -54,6 +54,37 @@ Each picked helper passed its full `tests/` suite in both default shell mode and
 | storage-policy | `tests/fm-storage-policy.test.sh` | 7 | 7 | 3 | full parity |
 | test-tap-verify | `tests/fm-test-tap-verify.test.sh` | 8 | 8 | 4 | full parity |
 | lint-workflows | `tests/fm-lint-workflows.test.sh` | 16 | 16 | 3 | full parity |
+
+### Phase 2
+
+Counts are passing cases per suite, so a suite that covers two tools repeats under each.
+`tests/fm-session-start.test.sh` skips the same 2 host-gated cases in both modes.
+`tests/fm-go-pilot.test.sh` (6) and `tests/fm-secondmate-restart.test.sh` (24) also pass in both modes.
+
+| Tool | Test suite | Shell passes | Go-pilot passes | Go unit tests | Status |
+| --- | --- | --- | --- | --- | --- |
+| project-mode | `tests/fm-project-mode.test.sh` | 12 | 12 | 2 | full parity |
+| project-mode | `tests/fm-task-delivery.test.sh` | 34 | 34 | 2 | full parity |
+| project-mode | `tests/fm-secondmate-safety.test.sh` | 81 | 81 | 2 | full parity |
+| project-mode | `tests/fm-secondmate-lifecycle-e2e.test.sh` | 6 | 6 | 2 | full parity |
+| project-mode | `tests/fm-spawn-manual-pr-text.test.sh` | 2 | 2 | 2 | full parity |
+| project-mode | `tests/fm-brief.test.sh` | 43 | 43 | 2 | full parity |
+| project-mode | `tests/fm-backend.test.sh` | 40 | 40 | 2 | full parity |
+| model-preflight | `tests/fm-model-preflight.test.sh` | 9 | 9 | 2 | full parity |
+| lavish-health | `tests/fm-lavish-tools.test.sh` | 3 | 3 | 2 | full parity |
+| lavish-health | `tests/fm-session-start.test.sh` | 66 | 66 | 2 | full parity |
+| lavish-capture | `tests/fm-lavish-tools.test.sh` | 3 | 3 | 3 | full parity |
+| discord-front-desk-gate | `tests/fm-pending-reply.test.sh` | 52 | 52 | 2 | full parity |
+| update-go-check | `tests/fm-update-go-check.test.sh` | 2 | 2 | 2 | full parity |
+| update-go-check | `tests/fm-update.test.sh` | 20 | 20 | 2 | full parity |
+
+A differential run of each entry point without and with `config/go-pilot`, comparing exit status, stdout, stderr, and written files, matched on all 843 cases, and each Go binary received the caller's stdin (6 checks).
+
+Known differences from the shell path:
+
+- `project-mode` words its missing-argument usage line without bash's script path and line number.
+- `lavish-capture` words a missing board directory error differently.
+- `discord-front-desk-gate` ends the header at a NUL byte as macOS bash does, while bash 5 drops the NUL and reads on.
 
 ## `bin/` script inventory
 
@@ -111,7 +142,7 @@ Each picked helper passed its full `tests/` suite in both default shell mode and
 | bin/fm-decision-api.sh | 112 | executed | helper | shell |
 | bin/fm-decision-hold.sh | 232 | executed | helper | shell |
 | bin/fm-devin-config.sh | 59 | executed | helper | shell |
-| bin/fm-discord-front-desk-gate.sh | 20 | executed | helper | shell |
+| bin/fm-discord-front-desk-gate.sh | 38 | executed | helper | ported (full parity) |
 | bin/fm-discord-poll.sh | 38 | executed | helper | shell |
 | bin/fm-dispatch-resolve.sh | 831 | executed | helper | shell |
 | bin/fm-doc-audience-check.sh | 269 | executed | helper | shell |
@@ -170,8 +201,8 @@ Each picked helper passed its full `tests/` suite in both default shell mode and
 | bin/fm-landed-lib.sh | 79 | sourced | library | shell |
 | bin/fm-lane-vitals-lib.sh | 321 | sourced | library | shell |
 | bin/fm-lean-launch-lib.sh | 80 | sourced | library | shell |
-| bin/fm-lavish-capture.sh | 21 | executed | helper | shell |
-| bin/fm-lavish-health.sh | 24 | executed | helper | shell |
+| bin/fm-lavish-capture.sh | 39 | executed | helper | ported (full parity) |
+| bin/fm-lavish-health.sh | 42 | executed | helper | ported (full parity) |
 | bin/fm-lavish-url.sh | 461 | executed | helper | shell |
 | bin/fm-lease-lib.sh | 333 | sourced | library | shell |
 | bin/fm-lease.sh | 211 | executed | helper | shell |
@@ -187,7 +218,7 @@ Each picked helper passed its full `tests/` suite in both default shell mode and
 | bin/fm-merge-authority-lib.sh | 192 | sourced | library | shell |
 | bin/fm-merge-local.sh | 208 | executed | helper | shell |
 | bin/fm-merge-outcome-lib.sh | 115 | sourced | library | shell |
-| bin/fm-model-preflight.sh | 141 | executed | helper | shell |
+| bin/fm-model-preflight.sh | 158 | executed | helper | ported (full parity) |
 | bin/fm-nm-run-lib.sh | 716 | sourced | library | shell |
 | bin/fm-omp-process-lib.sh | 36 | sourced | library | shell |
 | bin/fm-omp-profile-lib.sh | 81 | sourced | library | shell |
@@ -217,7 +248,7 @@ Each picked helper passed its full `tests/` suite in both default shell mode and
 | bin/fm-procevent-when.sh | 638 | executed | later-ops | shell |
 | bin/fm-procevent.sh | 2606 | executed | later-ops | shell |
 | bin/fm-project-capacity-lib.sh | 229 | sourced | library | shell |
-| bin/fm-project-mode.sh | 315 | executed | helper | shell |
+| bin/fm-project-mode.sh | 333 | executed | helper | ported (full parity) |
 | bin/fm-project-origin-lib.sh | 180 | sourced | library | shell |
 | bin/fm-promote.sh | 528 | executed | later-ops | shell |
 | bin/fm-public-followup-collect.sh | 125 | executed | later-ops | shell |
@@ -307,7 +338,7 @@ Each picked helper passed its full `tests/` suite in both default shell mode and
 | bin/fm-turnend-guard-grok.sh | 90 | executed | later-ops | shell |
 | bin/fm-turnend-guard.sh | 584 | executed | later-ops | shell |
 | bin/fm-typesafe-lib.sh | 156 | sourced | library | shell |
-| bin/fm-update-go-check.sh | 114 | executed | helper | shell |
+| bin/fm-update-go-check.sh | 132 | executed | helper | ported (full parity) |
 | bin/fm-update.sh | 380 | executed | helper | shell |
 | bin/fm-usage-warner.sh | 519 | executed | helper | shell |
 | bin/fm-vendor-auth-probe.sh | 189 | executed | helper | shell |
