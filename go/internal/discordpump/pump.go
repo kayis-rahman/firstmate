@@ -220,7 +220,8 @@ func Sync(p Paths) error {
 		return err
 	}
 	built := func(root, name string) string { return filepath.Join(root, "bin", "go-pilot", name) }
-	standIn := "#!/usr/bin/env bash\n# Written by fm-discord-pump; do not edit.\nexec " +
+	// Shell only because the voice bridge runs this path with bash.
+	standIn := "#!/usr/bin/env bash\nexec " +
 		shellQuote(built(p.Dir, "discord-pump")) + " ask " + shellQuote(p.Dir) + " \"$@\"\n"
 	copyFile := func(src, dst string, mode os.FileMode) error {
 		b, err := os.ReadFile(src)

@@ -599,7 +599,7 @@ Bootstrap reports a code-root `data/backlog.md` or `data/done-archive.md` that i
 }
 ```
 
-For `run`, supply the bot token in `FM_DISCORD_RELAY_TOKEN`, not in the config file.
+For `run`, supply the bot token in `FM_DISCORD_RELAY_TOKEN`, not in the config file; the [background service launcher](discord-relay.md#background-service-with-a-private-home) sets it from the private env file.
 The relay polls every five seconds.
 
 - `enabled`: defaults to false; both `run` and `emit` refuse to operate unless true.

@@ -25,7 +25,7 @@ The ordinary Discord message path, voice confirmation path, slash-command bridge
 
 ## Local runtime requirements
 
-The voice LaunchAgent runs `~/.firstmate-discord/voice-staging/watch-voice.sh`, which starts `voice_relay.py` using its dedicated `.venv`.
+The voice LaunchAgent runs [`discord-pump voice`](discord-relay.md#background-service-with-a-private-home), which sets `FM_HOME` to the private home and becomes `~/.firstmate-discord/voice-staging/watch-voice.sh`; that script starts `voice_relay.py` using its dedicated `.venv`.
 The `.venv` requires the same Python minor version used when its packages were installed, plus the locally cached `mlx-audio` Parakeet model.
 `ffmpeg` and `ffprobe` must also be available at `/opt/homebrew/bin` on this deployment.
 The relay log is `~/.firstmate-discord/watch.log`; diagnostics identify the failing stage and exception type without logging transcripts, bot credentials, or attachment URLs.

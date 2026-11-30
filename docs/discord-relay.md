@@ -52,20 +52,28 @@ The pump runs from the captain's session, which can reach the home; the backgrou
 | `bin/go-pilot/discord-pump sync -home H -dir D` | Installs or refreshes the private home `D` once. |
 | `bin/go-pilot/discord-pump start -home H -dir D` | Starts a detached pump when none serves `D`, then checks that it can read the inbox. Prints nothing on success, so a watcher check script can call it. |
 | `bin/go-pilot/discord-pump run -home H -dir D` | Serves in the foreground; `start` uses it. |
+| `D/bin/go-pilot/discord-pump relay -dir D` | Becomes the text relay installed in `D`; the relay's LaunchAgent runs it. |
+| `D/bin/go-pilot/discord-pump voice -dir D` | Becomes the [voice bridge](discord-voice-relay.md) with `FM_HOME=D`; its LaunchAgent runs it. |
+| `bin/go-pilot/discord-pump live -dir D` | Prints one line, with the `launchctl kickstart` command, for each of the two loops that has no process. Prints nothing when both run. |
 | `D/bin/fm-inbox.sh ...` | The generated stand-in the background loops call. |
 
 - **Install and updates:** `sync`, and the running pump every 30 seconds, copy `bin/go-pilot/discord-relay`, `bin/go-pilot/discord-pump` and the home's `config/discord-relay.json` into `D` and write the stand-in, replacing a file atomically only when it differs.
   After `bin/fm-go-pilot-build.sh`, the installed relay notices its replaced executable and exits for its supervisor to start the new build, and the pump re-executes itself.
   A changed config is copied too, and the relay reads it at its next restart.
-- **Running the relay:** start `D/bin/go-pilot/discord-relay run` with `FM_HOME=D` under a supervisor that always restarts it; `emit` uses the same executable and `FM_HOME`.
+- **LaunchAgents:** each one lists the installed binary and its arguments in `ProgramArguments`, restarts it with `KeepAlive`, and sets `HOME`, `PATH` and the log file in the plist; the voice agent also sets `HF_HOME`.
+  Neither needs a shell launcher.
+- **Running the relay:** `relay` reads `DISCORD_BOT_TOKEN` from `$HOME/.firstmate-discord/discord-bot.env`, passes it only in the relay's environment as `FM_DISCORD_RELAY_TOKEN`, sets `FM_HOME=D`, drops the inbox path overrides and sets umask 077.
+  `emit` uses `D/bin/go-pilot/discord-relay` with `FM_HOME=D`.
   The state directory must be outside the protected folder, and its `inbox_home` scope is then `D`, so existing state needs that one field changed while the relay is stopped.
 - **Calls that cross:** only `note` for a `discord-<messageId>` request id and `receipts`.
   Their output and exit code are the real wrapper's, so capture, deduplication and replies behave as with a direct call.
   Requests and answers are private files under `D/pump/`, and `D` is mode 0700.
+  The stand-in is a single shell `exec` of the installed binary because the voice bridge runs that path with `bash`.
 - **Pump down:** calls fail at once, including after a reboot until the check first runs.
   The relay keeps polling Discord, adds 👀, holds captures in `state.json` and retries them in order; replies and ✅ marks wait.
-- **Check script:** register a check that runs `start`.
-  It restarts a dead pump at the next check interval and reports a pump that cannot start or cannot read the inbox, with details in `D/pump/pump.log`.
+- **Check scripts:** the watcher runs only `state/<id>.check.sh` files with `bash`, so register two files that each hold one line: `exec H/bin/go-pilot/discord-pump start -home H -dir D 2>&1` and `exec H/bin/go-pilot/discord-pump live -dir D 2>&1`.
+  The redirect makes a missing or failing binary reach the check's output.
+  The first restarts a dead pump at the next check interval and reports a pump that cannot start or cannot read the inbox, with details in `D/pump/pump.log`.
   The pump runs in its own session, so closing the pane or ending the check does not stop it.
 
 The pump relies on a process started from the captain's session keeping that session's folder access after it detaches.
@@ -130,4 +138,5 @@ Known limits: presence is inferred only from the captain's own messages (a silen
 From the `go/` directory, run `go test ./internal/discordrelay/ ./cmd/fm-discord-relay/ ./internal/discordpump/ ./cmd/fm-discord-pump/` for the relay, pump and CLI tests.
 The relay tests use a fake Discord HTTP server and a stub inbox command, not a live Discord channel.
 The pump's end-to-end test uses the built binaries and the real inbox wrapper with a fake Discord transport, and on macOS repeats the private-home calls with the firstmate home denied by `sandbox-exec`.
+The launcher and live-check test runs the built binary against stand-in loop processes and does not load a LaunchAgent.
 The shadow procedure above is the live verification entry point.
