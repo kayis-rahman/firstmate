@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
 # Capture Lavish poll responses durably before presenting any summary.
 set -euo pipefail
+
+_fm_go_pilot_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_fm_go_pilot_root="${FM_ROOT_OVERRIDE:-$(cd "$_fm_go_pilot_dir/.." && pwd)}"
+_fm_go_pilot_home="${FM_HOME:-$_fm_go_pilot_root}"
+_fm_go_pilot_cfg="${FM_CONFIG_OVERRIDE:-$_fm_go_pilot_home/config}/go-pilot"
+_fm_go_pilot_bin="$_fm_go_pilot_dir/go-pilot/lavish-capture"
+if [ -f "$_fm_go_pilot_cfg" ] && [ -x "$_fm_go_pilot_bin" ]; then
+  while IFS= read -r _fm_go_pilot_line || [ -n "$_fm_go_pilot_line" ]; do
+    case "$_fm_go_pilot_line" in
+      ''|'#'*) continue ;;
+      'lavish-capture') exec "$_fm_go_pilot_bin" "$@" ;;
+    esac
+  done < "$_fm_go_pilot_cfg"
+fi
+unset _fm_go_pilot_dir _fm_go_pilot_root _fm_go_pilot_home _fm_go_pilot_cfg _fm_go_pilot_bin _fm_go_pilot_line
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 FM_HOME=${FM_HOME:-$(cd "$ROOT" && pwd -P)}
 usage() { echo 'usage: fm-lavish-capture.sh [--loop] <board.html>'; }

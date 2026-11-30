@@ -20,6 +20,29 @@ Pre-existing non-helper or direct-Go binaries in `go/cmd/`:
 - `fm-image-gen` (`bin/fm-image-gen.sh`) and `fm-discord-relay` already invoke Go directly.
 - `fm-path` (`bin/fm-path-lib.sh`), `fm-line-cap` (`bin/fm-line-cap-lib.sh`), `fm-env-get` (`bin/fm-env-lib.sh`), and `fm-tangle-check` (`bin/fm-tangle-lib.sh`) are sourced libraries whose Go binaries cannot replace shell sourcing, so they remain unlisted for `config/go-pilot` routing.
 
+## Phase-2 batch selection
+
+Phase 2 applies the helper phase rule above, and within it prefers helpers that source no shell library, are small, have a suite that exercises them directly, and run often.
+
+| pick | lines | why |
+| --- | --- | --- |
+| `project-mode` | 315 | read on dispatch, promotion, fleet sync, and home seeding |
+| `model-preflight` | 141 | gates every spawn |
+| `lavish-health` | 24 | runs at session start |
+| `lavish-capture` | 21 | shares the Lavish suite, so both land under one proof |
+| `discord-front-desk-gate` | 20 | smallest self-contained gate |
+| `update-go-check` | 114 | runs on every self-update and guards the Go pilot itself |
+
+Next candidates, with the reason each waits:
+
+- `git-strip-ai-trailers`: runs on every task commit, but its hook installer rewrites git hook configuration and needs a change of its own.
+- `agy-trust`: runs on every Antigravity spawn, but it enforces a trust scope boundary and deserves a dedicated parity review.
+- `devin-config`: small, but only runs for Devin workers.
+- `jev-mem-guard`: a shell wrapper over Python, so porting it means porting the whole Python tool.
+- `lavish-url`: depends on `bin/fm-lavish-url.py`, which ports with it.
+- `branch-prompt`, `ci-budget-warn`, `ensure-agents-md`, `housekeeping`, `hygiene`: self-contained but run rarely or only in CI.
+- `operational-input`: runs constantly, but it is also a sourced library, so it is out of the helper rule.
+
 ## Helper parity results
 
 Each picked helper passed its full `tests/` suite in both default shell mode and scratch `config/go-pilot` Go mode, plus Go unit tests (`go test ./...`).

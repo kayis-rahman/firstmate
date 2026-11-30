@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
 # Read-only Lavish server health report; exits nonzero when a problem is detected.
 set -u
+
+_fm_go_pilot_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_fm_go_pilot_root="${FM_ROOT_OVERRIDE:-$(cd "$_fm_go_pilot_dir/.." && pwd)}"
+_fm_go_pilot_home="${FM_HOME:-$_fm_go_pilot_root}"
+_fm_go_pilot_cfg="${FM_CONFIG_OVERRIDE:-$_fm_go_pilot_home/config}/go-pilot"
+_fm_go_pilot_bin="$_fm_go_pilot_dir/go-pilot/lavish-health"
+if [ -f "$_fm_go_pilot_cfg" ] && [ -x "$_fm_go_pilot_bin" ]; then
+  while IFS= read -r _fm_go_pilot_line || [ -n "$_fm_go_pilot_line" ]; do
+    case "$_fm_go_pilot_line" in
+      ''|'#'*) continue ;;
+      'lavish-health') exec "$_fm_go_pilot_bin" "$@" ;;
+    esac
+  done < "$_fm_go_pilot_cfg"
+fi
+unset _fm_go_pilot_dir _fm_go_pilot_root _fm_go_pilot_home _fm_go_pilot_cfg _fm_go_pilot_bin _fm_go_pilot_line
 port=${LAVISH_AXI_PORT:-4387}
 log=${LAVISH_AXI_LOG:-${LAVISH_AXI_STATE_DIR:-$HOME/.lavish-axi}/server.log}
 lan=$(route -n get default 2>/dev/null | awk '/interface:/{i=$2} END{if(i) system("ipconfig getifaddr " i)}' | tail -1)

@@ -1,5 +1,20 @@
 package pathx
 
+import (
+	"os"
+	"path/filepath"
+)
+
+// CodeRoot is the checkout that holds a built pilot binary
+// (<root>/bin/go-pilot/<tool>), the Go counterpart of "$SCRIPT_DIR/..".
+func CodeRoot() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "."
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(exe), "..", ".."))
+}
+
 func Dirname(p string) string {
 	if p == "" {
 		p = "."

@@ -4,12 +4,12 @@ import "testing"
 
 func TestDirname(t *testing.T) {
 	cases := map[string]string{
-		"":        ".",
-		"foo":     ".",
-		"a/b":     "a",
-		"/":       "/",
-		"a/b/":    "a",
-		"/foo":    "/",
+		"":     ".",
+		"foo":  ".",
+		"a/b":  "a",
+		"/":    "/",
+		"a/b/": "a",
+		"/foo": "/",
 	}
 	for in, want := range cases {
 		if got := Dirname(in); got != want {
