@@ -608,6 +608,7 @@ The relay polls every five seconds.
 
 `FM_HOME` must name an existing operational home for both configuration and inbox data; when unset, the code root is used.
 The inbox wrapper is `bin/fm-inbox.sh` under the code root, inferred from the built executable’s location.
+An installed copy in a [private home](discord-relay.md#background-service-with-a-private-home) therefore uses that home's config and inbox stand-in.
 The relay does not pass the bot token or the `FM_ROOT_OVERRIDE`, `FM_STATE_OVERRIDE`, `FM_DATA_OVERRIDE`, `FM_CONFIG_OVERRIDE`, `FM_WAKE_QUEUE`, and `FM_WAKE_QUEUE_LOCK` overrides to the inbox wrapper.
 See the [Discord relay runbook](discord-relay.md) for shadow setup and cutover.
 

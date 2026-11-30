@@ -8,7 +8,9 @@ The Discord bot token stays in the local, private `~/.firstmate-discord/discord-
 
 A macOS LaunchAgent named `com.firstmate.discord-watcher` keeps the local watcher running in the background.
 The voice relay polls the configured Discord channel, ignores bot messages and messages from anyone except the configured owner, and writes accepted text messages to the local spool.
+While the private `~/.firstmate-discord/voice-only` file exists, it leaves ordinary text to the [Go relay](discord-relay.md) and delivers inbox replies only for messages it captured itself.
 The Firstmate-side `state/discord-spool.check.sh` consumer moves spooled messages into `bin/fm-inbox.sh`, which is the durable queue Firstmate reads and answers.
+Neither loop needs access to the Firstmate home: `FM_HOME` names a [private home](discord-relay.md#background-service-with-a-private-home) whose inbox stand-in reaches the real inbox through `fm-discord-pump`.
 For accepted owner text and voice messages, the relay adds an 👀 receipt reaction through the static `~/.firstmate-discord/react-seen.sh` helper; a reaction failure is logged without losing the captured message or interrupting transcription.
 The `/fleet` and `/bearings` commands use the static `~/.firstmate-discord/format-discord.sh` formatter rather than model-generated formatting.
 
@@ -50,6 +52,7 @@ A transcription failure is logged with its message ID, processing stage, and exc
 ## Sending Firstmate replies to Discord
 
 `bin/fm-inbox.sh reply` records a durable answer in Firstmate's inbox; the local voice LaunchAgent's outbox sends each new reply to its original Discord message.
+The outbox reads those replies through the private home, so delivery waits while the pump is down.
 Only notes whose request id has the `discord-<message-id>` form are delivered this way; slash-command interactions retain their separate ephemeral reply path.
 The outbox stores a reply-sequence cursor, skips replies already present when first enabled, and uses Discord's nonce enforcement to reduce duplicate posts when a send must be retried.
 

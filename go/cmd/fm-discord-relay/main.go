@@ -38,6 +38,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	started, err := os.Stat(exe)
+	if err != nil {
+		log.Fatal(err)
+	}
 	root := filepath.Dir(filepath.Dir(filepath.Dir(exe)))
 	home := os.Getenv("FM_HOME")
 	if home == "" {
@@ -110,6 +114,10 @@ func main() {
 		case <-sig:
 			return
 		case <-t.C:
+		}
+		if discordrelay.Replaced(exe, started) {
+			log.Print("executable replaced; exiting so the supervisor starts the new build")
+			return
 		}
 	}
 }

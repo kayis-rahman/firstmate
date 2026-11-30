@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -30,9 +31,13 @@ type Inbox interface {
 }
 
 // ExecInbox shells out to fm-inbox.sh with FM_HOME set.
-type ExecInbox struct{ Cmd, Home string }
+type ExecInbox struct {
+	Cmd, Home string
+	Stderr    io.Writer // nil discards the wrapper's stderr
+}
 
-func (e ExecInbox) run(stdin string, args ...string) ([]byte, int, error) {
+// Run calls the wrapper once and returns its stdout and exit code.
+func (e ExecInbox) Run(stdin string, args ...string) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, e.Cmd, args...)
@@ -48,6 +53,7 @@ func (e ExecInbox) run(stdin string, args ...string) ([]byte, int, error) {
 	var out bytes.Buffer
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Stdout = &out
+	cmd.Stderr = e.Stderr
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return out.Bytes(), -1, ctx.Err()
@@ -67,7 +73,7 @@ func (e ExecInbox) run(stdin string, args ...string) ([]byte, int, error) {
 
 // Note implements Inbox. Exit 3 is "saved but wake not announced".
 func (e ExecInbox) Note(reqID, text string) (string, bool, error) {
-	out, code, err := e.run(text, "note", "--request-id", reqID, "--json", "--", "-")
+	out, code, err := e.Run(text, "note", "--request-id", reqID, "--json", "--", "-")
 	if err != nil {
 		return "", false, err
 	}
@@ -89,7 +95,7 @@ func (e ExecInbox) Replies(after string) ([]Reply, error) {
 	if after != "" {
 		args = append(args, "--after", after)
 	}
-	out, code, err := e.run("", args...)
+	out, code, err := e.Run("", args...)
 	if err != nil {
 		return nil, fmt.Errorf("fm-inbox receipts failed: %w", err)
 	}
@@ -115,7 +121,7 @@ func (e ExecInbox) Replies(after string) ([]Reply, error) {
 
 // Handled implements Inbox from the receipts view of handled notes.
 func (e ExecInbox) Handled() (map[string]bool, error) {
-	out, code, err := e.run("", "receipts", "--all-handled")
+	out, code, err := e.Run("", "receipts", "--all-handled")
 	if err != nil {
 		return nil, fmt.Errorf("fm-inbox receipts failed: %w", err)
 	}
