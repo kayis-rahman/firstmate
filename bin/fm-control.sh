@@ -96,7 +96,9 @@
 #              stops.
 #              The same pre-stop refusal applies to this home's worker tool
 #              exclusions (bin/fm-exclude-tools-lib.sh): a malformed list, or a
-#              replacement runtime that cannot hide the listed tools.
+#              replacement runtime that cannot hide the listed tools. So does a
+#              task's recorded --lean setting or skill bundles
+#              (bin/fm-lean-launch-lib.sh) the replacement cannot honor.
 #              Refused on t3code before anything is stopped: a T3 thread
 #              keeps its conversation, so a new turn or a provider change on
 #              it continues the same agent rather than a fresh one
@@ -210,6 +212,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
+# shellcheck source=bin/fm-lean-launch-lib.sh
+. "$SCRIPT_DIR/fm-lean-launch-lib.sh"
 
 POLL=${FM_CONTROL_POLL:-0.5}
 SETTLE_WAIT=${FM_CONTROL_SETTLE_WAIT:-5}
@@ -1136,6 +1140,12 @@ resolve_relaunch_profile() {
   if [ "$KIND" != secondmate ]; then
     fm_exclude_tools_check "$TARGET_HARNESS" 0 "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" >/dev/null || return 1
   fi
+  # And the task's recorded --lean setting and skill bundles, which the
+  # replacement keeps.
+  local lean=0
+  [ "$(fm_meta_get "$META" lean)" != 1 ] || lean=1
+  fm_lean_launch_check "$TARGET_HARNESS" 0 "$lean" "$(fm_meta_get "$META" skill_bundles)" \
+    "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" || return 1
 }
 
 # safe_checkpoint: prove, before anything is stopped, that the work a relaunch

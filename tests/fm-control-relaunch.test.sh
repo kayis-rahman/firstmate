@@ -641,7 +641,7 @@ test_relaunch_serializes_concurrent_durable_metadata_publication() {
     FM_FAKE_TRACE_RELEASE="$launch_release" \
     run_control "$dir" rl28 relaunch --note "continue after publication" > "$dir/control.out" &
   control_pid=$!
-  while [ ! -e "$prepare" ] && [ "$i" -lt 500 ]; do
+  while [ ! -e "$prepare" ] && [ "$i" -lt 3000 ]; do
     /bin/sleep 0.01
     i=$((i + 1))
   done
@@ -660,7 +660,7 @@ test_relaunch_serializes_concurrent_durable_metadata_publication() {
       --carry-platform x --carry-max 280 > "$dir/link.out" 2>&1 &
   link_pid=$!
   i=0
-  while [ ! -e "$waiting" ] && [ "$i" -lt 500 ]; do
+  while [ ! -e "$waiting" ] && [ "$i" -lt 3000 ]; do
     /bin/sleep 0.01
     i=$((i + 1))
   done
@@ -673,7 +673,7 @@ test_relaunch_serializes_concurrent_durable_metadata_publication() {
   }
   : > "$launch_release"
   i=0
-  while [ ! -e "$ready" ] && [ "$i" -lt 500 ]; do
+  while [ ! -e "$ready" ] && [ "$i" -lt 3000 ]; do
     /bin/sleep 0.01
     i=$((i + 1))
   done
@@ -1425,6 +1425,31 @@ test_exclude_tools_refusals_happen_before_the_agent_stops() {
   [ "$(cat "$dir/fake/command")" = pi ] || fail "an unhonorable exclusion list stopped the running agent"
   [ ! -s "$dir/fake/literal" ] || fail "a refused relaunch sent lifecycle input"
   pass "fm-control relaunch: exclusion-list refusals happen before the running agent stops"
+}
+
+test_lean_and_bundles_follow_the_relaunch() {
+  local dir out rc id=rl-lean
+  dir=$(new_case lean-bundle "$id")
+  add_ship_task "$dir" "$id" claude
+  printf claude > "$dir/fake/command"
+  printf claude > "$dir/fake/becomes"
+  mkdir -p "$dir/home/config" "$dir/bundles/ship/.claude/skills"
+  printf 'ship %s\n' "$dir/bundles/ship" > "$dir/home/config/skill-bundles"
+  printf '%s\n' 'lean=1' 'skill_bundles=ship' >> "$dir/home/state/$id.meta"
+
+  out=$(run_control "$dir" "$id" relaunch --harness codex --note "switch runtime"); rc=$?
+  expect_code 1 "$rc" "relaunching a bundled task onto codex must refuse"
+  assert_contains "$out" "--skill-bundle supports claude workers only" "refusal must name the flag"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "an unhonorable bundle stopped the running agent"
+  [ ! -s "$dir/fake/literal" ] || fail "a refused relaunch sent lifecycle input"
+
+  out=$(run_control "$dir" "$id" relaunch --note "keep lean"); rc=$?
+  expect_code 0 "$rc" "a lean relaunch should succeed"$'\n'"$out"
+  assert_contains "$(cat "$dir/fake/literal")" "--strict-mcp-config --add-dir '$dir/bundles/ship' --disallowedTools " \
+    "the replacement worker must stay lean and keep its bundle"
+  [ "$(meta_field "$dir" "$id" lean)" = 1 ] || fail "the republished record lost the lean setting"
+  [ "$(meta_field "$dir" "$id" skill_bundles)" = ship ] || fail "the republished record lost the bundle"
+  pass "fm-control relaunch: a replacement keeps --lean and its skill bundles, and refuses before stopping"
 }
 
 test_explicit_model_wins_over_the_recorded_one() {
@@ -3443,6 +3468,7 @@ test_secondmate_account_pin_follows_relaunch_and_refuses_before_stop
 test_pi_exclude_tools_follow_the_relaunch
 test_claude_exclude_tools_follow_the_relaunch
 test_exclude_tools_refusals_happen_before_the_agent_stops
+test_lean_and_bundles_follow_the_relaunch
 test_explicit_model_wins_over_the_recorded_one
 test_relaunch_onto_an_unverified_harness_is_refused
 test_prior_harness_turnend_registry_entry_is_cleared

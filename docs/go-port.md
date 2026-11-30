@@ -146,6 +146,7 @@ Each picked helper passed its full `tests/` suite in both default shell mode and
 | bin/fm-lab-home.sh | 110 | executed | helper | shell |
 | bin/fm-landed-lib.sh | 79 | sourced | library | shell |
 | bin/fm-lane-vitals-lib.sh | 321 | sourced | library | shell |
+| bin/fm-lean-launch-lib.sh | 80 | sourced | library | shell |
 | bin/fm-lavish-capture.sh | 21 | executed | helper | shell |
 | bin/fm-lavish-health.sh | 24 | executed | helper | shell |
 | bin/fm-lavish-url.sh | 461 | executed | helper | shell |

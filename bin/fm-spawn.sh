@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait] [--fresh-session]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait] [--fresh-session]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait] [--fresh-session] [--lean] [--skill-bundle <name>]...
+#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait] [--fresh-session] [--lean] [--skill-bundle <name>]...
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
 #   spawn and refused on --scout and --secondmate spawns. Firstmate resolves both
@@ -510,6 +510,16 @@
 #   and its operator contract. Resolve it with bin/fm-exclude-tools-lib.sh
 #   before provisioning; __PIEXCLUDE__ and __CLAUDEEXCLUDE__ below own the Pi and
 #   Claude launch substitutions.
+# Lean launches and skill bundles (--lean, --skill-bundle <name>):
+#   Both opt-in, ship and scout only; without them every launch is unchanged.
+#   docs/configuration.md "Lean launches and skill bundles" owns the operator
+#   contract and config/skill-bundles; bin/fm-lean-launch-lib.sh owns the
+#   pre-provisioning refusals. --lean (claude, codex) hides the global load
+#   through __CLAUDELEAN__, __CLAUDEEXCLUDE__, the inline --settings value, and
+#   __CODEXLEAN__. --skill-bundle (claude only, repeatable) adds that bundle's
+#   --add-dir and --mcp-config. The task records lean= and skill_bundles=, a
+#   relaunch reuses them and refuses the flags, and a batch applies them to
+#   every pair.
 # Worker account pin (config/claude-account, config/pi-account):
 #   Opt-in. docs/configuration.md's "Worker account pin" section owns unpinned
 #   account selection. A present file pins every supported launch of
@@ -566,6 +576,13 @@
 #                  Code drops a disallowed tool's schema from every request, and
 #                  a later flag always follows so the variadic option cannot
 #                  swallow the launch prompt.
+#                  --lean adds its own unused-tool list to the same flag.
+#     __CLAUDELEAN__ optional `--strict-mcp-config` (--lean) and the named
+#                  bundles' `--mcp-config`/`--add-dir` flags on Claude ship and
+#                  scout launches (supplies its own trailing space, empty
+#                  otherwise; a later flag always follows the variadic options)
+#     __CODEXLEAN__ optional --lean flags on Codex ship and scout launches
+#                  (supplies its own leading space, empty otherwise)
 #     __PIRESUME__ optional relaunch-only `--session <reference>` that keeps a
 #                  Pi replacement on the session the endpoint's runtime already
 #                  reports (relaunch_resume_args below owns it; it supplies its
@@ -830,6 +847,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-config-inherit-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
+# shellcheck source=bin/fm-lean-launch-lib.sh
+. "$SCRIPT_DIR/fm-lean-launch-lib.sh"
 if ! LAUNCH_ENV_ENABLED=$(fm_config_source_present "$CONFIG/launch-env-allowlist"); then
   exit 1
 fi
@@ -1039,6 +1058,8 @@ TRACEPARENT_SET=0
 FRESH_SESSION=0
 ACCOUNT_ARG=
 ACCOUNT_SET=0
+LEAN=0
+SKILL_BUNDLES=
 RELAUNCH=0
 # Opt-in only: exact-resume presentation-order lock waits instead of refusing.
 # Absent/unset keeps upstream refuse-on-contention. See header.
@@ -1102,6 +1123,13 @@ for a in "$@"; do
     account)
       ACCOUNT_ARG=$a
       ACCOUNT_SET=1
+      ;;
+    skill-bundle)
+      [ -n "$a" ] || {
+        echo "error: --skill-bundle requires a non-empty value" >&2
+        exit 1
+      }
+      SKILL_BUNDLES="${SKILL_BUNDLES:+$SKILL_BUNDLES,}$a"
       ;;
     *)
       echo "error: internal parser state for --$want_value" >&2
@@ -1181,6 +1209,15 @@ for a in "$@"; do
   --account=*)
     ACCOUNT_ARG=${a#--account=}
     ACCOUNT_SET=1
+    ;;
+  --lean) LEAN=1 ;;
+  --skill-bundle) want_value="skill-bundle" ;;
+  --skill-bundle=*)
+    [ -n "${a#--skill-bundle=}" ] || {
+      echo "error: --skill-bundle requires a non-empty value" >&2
+      exit 1
+    }
+    SKILL_BUNDLES="${SKILL_BUNDLES:+$SKILL_BUNDLES,}${a#--skill-bundle=}"
     ;;
   *) POS+=("$a") ;;
   esac
@@ -1297,7 +1334,15 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch reuses the task's recorded upstream consent; --upstream-consent cannot override it" >&2
     exit 1
   }
+  [ "$LEAN" -eq 0 ] && [ -z "$SKILL_BUNDLES" ] || {
+    echo "error: --relaunch reuses the task's recorded lean setting and skill bundles; --lean and --skill-bundle cannot override them" >&2
+    exit 1
+  }
 else
+  if [ "$KIND" = secondmate ] && { [ "$LEAN" -eq 1 ] || [ -n "$SKILL_BUNDLES" ]; }; then
+    echo "error: --lean and --skill-bundle apply only to ship and scout spawns; a secondmate keeps its full tool set" >&2
+    exit 1
+  fi
   # Delivery contract (AGENTS.md section 7). A ship task's mode and yolo are
   # firstmate's per-task decision, so they are required and closed-set validated
   # here rather than resolved from the project registry. Scouts deliver a report
@@ -2212,6 +2257,8 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$BASE_BRANCH_SET" -eq 0 ] || shared_args+=(--base-branch "$BASE_BRANCH")
   [ "$HERDR_RESUME_LOCK_WAIT" -eq 0 ] || shared_args+=(--herdr-resume-lock-wait)
   [ "$ACCOUNT_SET" -eq 0 ] || shared_args+=(--account "$ACCOUNT_ARG")
+  [ "$LEAN" -eq 0 ] || shared_args+=(--lean)
+  [ -z "$SKILL_BUNDLES" ] || shared_args+=(--skill-bundle "$SKILL_BUNDLES")
   for pair in "${POS[@]}"; do
     case "$pair" in
     *=*) : ;;
@@ -2974,7 +3021,7 @@ launch_template() {
   claude)
     printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
     if [ "$kind" != secondmate ]; then
-      printf '%s' '__CLAUDEEXCLUDE__'
+      printf '%s' '__CLAUDELEAN____CLAUDEEXCLUDE__'
       printf '%s' "--append-system-prompt '$(spawn_claude_task_channel_statement)' "
     fi
     # Claude Code strips invisible characters, U+2063 included, from the
@@ -3017,7 +3064,7 @@ launch_template() {
     if [ "$kind" = secondmate ]; then
       printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG__ "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
     else
-      printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG__ --disable hooks -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
+      printf '%s' 'codex __MODELFLAG____EFFORTFLAG____CODEXAPPROVALFLAG____CODEXLEAN__ --disable hooks -c "notify=[\"bash\",\"-c\",\"touch __TURNEND__\"]" "$(__OPINPUT__ encode launch-brief < __BRIEF__)"'
     fi
     ;;
   opencode) printf '%s' 'OPENCODE_CONFIG_CONTENT='\''{"permission":{"*":"allow"}__EFFORTFLAG__}'\'' __OPENCODEBIN__ __MODELFLAG__--prompt "$(__OPINPUT__ encode launch-brief < __BRIEF__)"' ;;
@@ -3437,6 +3484,14 @@ if [ "$KIND" != secondmate ]; then
   EXCLUDE_TOOLS=$(fm_exclude_tools_check "$HARNESS" "$RAW_LAUNCH" "$CONFIG") || exit 1
 fi
 
+# --lean and --skill-bundle (header above): a relaunch reuses the record, and
+# an unusable request refuses before worker provisioning.
+if [ "$RELAUNCH" -eq 1 ]; then
+  [ "$(fm_meta_get "$RELAUNCH_META" lean)" != 1 ] || LEAN=1
+  SKILL_BUNDLES=$(fm_meta_get "$RELAUNCH_META" skill_bundles)
+fi
+fm_lean_launch_check "$HARNESS" "$RAW_LAUNCH" "$LEAN" "$SKILL_BUNDLES" "$CONFIG" || exit 1
+
 case "$HARNESS" in
 devin)
   DEVIN_BIN=$(command -v devin) || {
@@ -3697,6 +3752,10 @@ if [ "$BACKEND" = t3code ]; then
   fi
   if [ -n "$WORKER_ACCOUNT" ]; then
     echo "error: backend=t3code cannot apply the $HARNESS worker account pin because T3's provider instance owns the account; select that instance in config/t3code-instances instead" >&2
+    exit 1
+  fi
+  if [ "$LEAN" -eq 1 ] || [ -n "$SKILL_BUNDLES" ]; then
+    echo "error: backend=t3code cannot apply --lean or --skill-bundle because T3 starts the agent itself; drop the flags or choose another backend" >&2
     exit 1
   fi
 fi
@@ -7498,7 +7557,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
 preserve_relaunch_meta() {
   awk -F= '
     BEGIN {
-      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo branch tasktmp base_branch upstream_consent forge backup_remote backup_prefix model effort opencode_version account account_provider omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential", keys, " ")
+      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo branch tasktmp base_branch upstream_consent forge backup_remote backup_prefix model effort opencode_version account account_provider omp_profile lean skill_bundles busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential", keys, " ")
       for (i in keys) owned[keys[i]] = 1
     }
     !($1 in owned)
@@ -7541,6 +7600,8 @@ preserve_relaunch_meta() {
   # The per-secondmate omp profile pin, only when one applies, so every other
   # task record stays byte-identical.
   [ -z "$OMP_PROFILE_PIN" ] || echo "omp_profile=$OMP_PROFILE_PIN"
+  [ "$LEAN" -eq 0 ] || echo "lean=1"
+  [ -z "$SKILL_BUNDLES" ] || echo "skill_bundles=$SKILL_BUNDLES"
   [ "$HARNESS" != hermes ] || { echo "hermes_profile=$HERMES_PROFILE"; echo "hermes_home=$HERMES_PROFILE_HOME"; }
   [ -z "${BUSY_GEN:-}" ] || echo "busy_gen=$BUSY_GEN"
   echo "spawn_gen=$SPAWN_GEN"
@@ -7728,15 +7789,50 @@ if [ "$RELAUNCH" -eq 1 ]; then
 fi
 LAUNCH=${LAUNCH//__PIRESUME__/$RESUME_ARGS}
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
+# --lean (fm_lean_launch_check admitted it above). Claude: no synced claude.ai
+# skills, plugins, or connectors, the built-in skills below off, only bundle MCP
+# servers, and the unused built-in tools hidden. Keep Workflow in the tool list
+# below while workflow-authoring is off, or Claude's start context grows.
+CLAUDE_LEAN_TOOLS=Artifact,ArtifactComments,ArtifactData,Workflow,DesignSync,NotebookEdit,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree,PushNotification,RemoteTrigger
+CLAUDE_LEAN_SKILLS_OFF='dataviz update-config keybindings-help fewer-permission-prompts claude-approvals schedule workflow-authoring run-skill-generator design design-sync batch deep-research loop init security-review simplify verify debug'
+CLAUDE_LEAN_SETTINGS=
+CLAUDE_LEAN_FLAGS=
+CLAUDE_DENY=$EXCLUDE_TOOLS
+CODEX_LEAN_FLAGS=
+if [ "$LEAN" -eq 1 ]; then
+  skills_off=
+  for lean_skill in $CLAUDE_LEAN_SKILLS_OFF; do
+    skills_off="${skills_off:+$skills_off,}\"$lean_skill\":\"off\""
+  done
+  CLAUDE_LEAN_SETTINGS=",\"syncClaudeAiSkills\":false,\"syncClaudeAiPlugins\":false,\"disableClaudeAiConnectors\":true,\"skillOverrides\":{$skills_off}"
+  CLAUDE_LEAN_FLAGS='--strict-mcp-config '
+  CLAUDE_DENY="$CLAUDE_LEAN_TOOLS${EXCLUDE_TOOLS:+,$EXCLUDE_TOOLS}"
+  # imagegen stays: Codex workers are the fleet's image generator.
+  CODEX_LEAN_FLAGS=" --disable plugins -c $(shell_quote 'skills.config=[{name="openai-docs",enabled=false},{name="skill-creator",enabled=false},{name="skill-installer",enabled=false}]')"
+fi
+if [ -n "$SKILL_BUNDLES" ]; then
+  bundle_mcp=
+  bundle_dirs=
+  IFS=, read -r -a bundle_names <<<"$SKILL_BUNDLES"
+  for bundle_name in "${bundle_names[@]}"; do
+    bundle_dir=$(fm_skill_bundle_dir "$CONFIG" "$bundle_name") || exit 1
+    [ ! -f "$bundle_dir/mcp.json" ] || bundle_mcp="$bundle_mcp $(shell_quote "$bundle_dir/mcp.json")"
+    bundle_dirs="$bundle_dirs--add-dir $(shell_quote "$bundle_dir") "
+  done
+  # --mcp-config is variadic, so another flag always follows it.
+  CLAUDE_LEAN_FLAGS="$CLAUDE_LEAN_FLAGS${bundle_mcp:+--mcp-config$bundle_mcp }$bundle_dirs"
+fi
+LAUNCH=${LAUNCH//__CLAUDELEAN__/$CLAUDE_LEAN_FLAGS}
+LAUNCH=${LAUNCH//__CODEXLEAN__/$CODEX_LEAN_FLAGS}
 CLAUDE_EXCLUDE=
-[ -z "$EXCLUDE_TOOLS" ] || [ "$HARNESS" != claude ] || CLAUDE_EXCLUDE="--disallowedTools $(shell_quote "$EXCLUDE_TOOLS") "
+[ -z "$CLAUDE_DENY" ] || [ "$HARNESS" != claude ] || CLAUDE_EXCLUDE="--disallowedTools $(shell_quote "$CLAUDE_DENY") "
 LAUNCH=${LAUNCH//__CLAUDEEXCLUDE__/$CLAUDE_EXCLUDE}
 case "$LAUNCH" in
 *__CLAUDESETTINGS__*)
   if [ "$KIND" = secondmate ]; then
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
-    claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION__}'"
+    claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION__$CLAUDE_LEAN_SETTINGS}'"
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
   fi
   ;;

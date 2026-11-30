@@ -9,7 +9,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | --- | --- |
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
-| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [several agy accounts](#several-agy-accounts-configagy-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
+| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [lean launches and skill bundles](#lean-launches-and-skill-bundles), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [several agy accounts](#several-agy-accounts-configagy-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [Antigravity autocompact](#antigravity-autocompact-configagy-autocompact), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
@@ -1829,6 +1829,34 @@ Names present in the registry produce no report; unknown or unverified names do 
 Each relaunch installs a fresh worker extension with the home's current list, so the replacement performs the same check.
 
 [`bin/fm-exclude-tools-lib.sh`](../bin/fm-exclude-tools-lib.sh) implements parsing and pre-launch validation for this contract; [`bin/fm-spawn.sh`](../bin/fm-spawn.sh)'s header owns the launch-flag mechanics.
+
+## Lean launches and skill bundles
+
+`bin/fm-spawn.sh` takes two opt-in flags for a ship or scout worker, both off by default, so a launch without them is unchanged.
+They can be used together or alone, and a batch applies them to every task in it.
+
+| Flag | Runtime | Effect |
+| --- | --- | --- |
+| `--lean` | `claude` | No synced claude.ai skills, plugins, or connectors; the unused built-in skills off; no configured MCP server (`--strict-mcp-config`); the unused built-in tools hidden, in addition to [`config/crew-exclude-tools`](#worker-tool-exclusions-configcrew-exclude-tools). |
+| `--lean` | `codex` | Plugins off, and the built-in skills other than `imagegen` off. |
+| `--skill-bundle <name>`, repeatable | `claude` | Adds the bundle's skills (`--add-dir`) and, when it has an `mcp.json`, its MCP servers (`--mcp-config`). |
+
+Any other runtime, a raw launch command, a secondmate, and the T3 Code backend refuse the flag before anything is provisioned.
+For a runtime without `--skill-bundle` support, write the bundle's absolute `SKILL.md` paths into the worker instructions instead.
+
+A lean Claude worker loses every MCP server it gets today, Safari, Higgsfield, and Xcode tools and a project's own `.mcp.json` included, unless a named bundle supplies the server.
+`--lean` does not hide user, project, or plugin skills installed on the machine, and does not change hooks.
+
+The task records `lean=` and `skill_bundles=`.
+A relaunch reuses both, cannot override them, and refuses before the running agent stops when the replacement runtime cannot honor them or a bundle is no longer usable.
+
+### config/skill-bundles
+
+The local, gitignored `config/skill-bundles` maps bundle names to directories, one `<name> <absolute-directory>` per line.
+Lines beginning with `#` are comments, the first line for a name wins, and a name uses only letters, digits, `_`, and `-`.
+A bundle directory holds `.claude/skills/<skill>/SKILL.md`, an `mcp.json` with an `mcpServers` object, or both.
+Keep bundles outside every directory an agent runtime loads on its own, such as any `.claude`, `.agents`, `.codex`, or `.pi` folder.
+The file is not in the inherited configuration set, so each home that spawns with bundles creates its own.
 
 ## Worker account pin (config/claude-account, config/pi-account)
 
