@@ -148,7 +148,7 @@ Known differences from the shell path:
 | bin/fm-doc-audience-check.sh | 269 | executed | helper | shell |
 | bin/fm-dod-lib.sh | 1234 | sourced | library | shell |
 | bin/fm-ensure-agents-md.sh | 269 | executed | helper | shell |
-| bin/fm-env-cause.sh | 103 | executed | helper | ported (full parity) |
+| bin/fm-env-cause.sh | 107 | executed | helper | ported (full parity) |
 | bin/fm-env-lib.sh | 32 | sourced | library | pilot-only (sourced lib, not routed) |
 | bin/fm-exclude-tools-lib.sh | 64 | sourced | library | shell |
 | bin/fm-extension.sh | 16 | executed | helper | shell |
@@ -159,7 +159,7 @@ Known differences from the shell path:
 | bin/fm-fleet-sync.sh | 465 | executed | later-ops | shell |
 | bin/fm-fleet-ui.sh | 2424 | executed | later-ops | shell |
 | bin/fm-fleet-view.sh | 96 | executed | later-ops | shell |
-| bin/fm-forge-detect.sh | 78 | executed | helper | ported (full parity) |
+| bin/fm-forge-detect.sh | 83 | executed | helper | ported (full parity) |
 | bin/fm-gate-refuse-lib.sh | 175 | sourced | library | shell |
 | bin/fm-gemini-lib.sh | 107 | sourced | library | shell |
 | bin/fm-git-push-guard.sh | 163 | executed | helper | shell |
@@ -207,7 +207,7 @@ Known differences from the shell path:
 | bin/fm-lease-lib.sh | 333 | sourced | library | shell |
 | bin/fm-lease.sh | 211 | executed | helper | shell |
 | bin/fm-line-cap-lib.sh | 51 | sourced | library | pilot-only (sourced lib, not routed) |
-| bin/fm-lint-workflows.sh | 155 | executed | helper | ported (full parity) |
+| bin/fm-lint-workflows.sh | 158 | executed | helper | ported (full parity) |
 | bin/fm-lint.sh | 1583 | executed | helper | shell |
 | bin/fm-live-lab.sh | 897 | executed | helper | shell |
 | bin/fm-lock-lib.sh | 104 | sourced | library | shell |
@@ -304,7 +304,7 @@ Known differences from the shell path:
 | bin/fm-startup-memory-budget-lib.sh | 224 | sourced | library | shell |
 | bin/fm-startup-memory-budget.sh | 94 | executed | helper | shell |
 | bin/fm-startup-network.sh | 759 | executed | helper | shell |
-| bin/fm-storage-policy.sh | 88 | executed | helper | ported (full parity) |
+| bin/fm-storage-policy.sh | 93 | executed | helper | ported (full parity) |
 | bin/fm-stow-cascade.sh | 251 | executed | helper | shell |
 | bin/fm-stow-guard.sh | 238 | executed | helper | shell |
 | bin/fm-subagent-pretool-check.sh | 221 | executed | helper | shell |
@@ -326,7 +326,7 @@ Known differences from the shell path:
 | bin/fm-test-isolation-proof.sh | 599 | executed | helper | shell |
 | bin/fm-test-linux.sh | 121 | executed | helper | shell |
 | bin/fm-test-run.sh | 2692 | executed | helper | shell |
-| bin/fm-test-tap-verify.sh | 130 | executed | helper | ported (full parity) |
+| bin/fm-test-tap-verify.sh | 133 | executed | helper | ported (full parity) |
 | bin/fm-timeout-lib.sh | 411 | sourced | library | shell |
 | bin/fm-timing-lib.sh | 179 | sourced | library | shell |
 | bin/fm-tmux-lib.sh | 391 | sourced | library | shell |

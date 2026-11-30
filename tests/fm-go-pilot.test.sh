@@ -79,4 +79,13 @@ SH
 done
 pass "direct shell entry points hand off to go-pilot when enabled"
 
+# the handoff must leave the caller's stdin for the Go tool, not the rest of the config
+for tool in forge-detect env-cause storage-policy test-tap-verify lint-workflows; do
+  printf '#!/bin/sh\nexec cat\n' > "$CODE/bin/go-pilot/$tool"
+  printf '%s\nleftover-config-line\n' "$tool" > "$TMP_HOME/config/go-pilot"
+  out=$(printf 'caller-stdin\n' | FM_ROOT_OVERRIDE="$CODE" FM_CONFIG_OVERRIDE="$TMP_HOME/config" bash "$CODE/bin/fm-$tool.sh" 2>&1) || fail "$tool stdin handoff failed: $out"
+  [ "$out" = caller-stdin ] || fail "fm-$tool.sh did not pass the caller's stdin to Go: $out"
+done
+pass "Go handoff preserves the caller's stdin"
+
 pass "all checks"

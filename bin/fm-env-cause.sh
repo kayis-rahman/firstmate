@@ -47,15 +47,20 @@ _fm_go_pilot_root="${FM_ROOT_OVERRIDE:-$(cd "$_fm_go_pilot_dir/.." && pwd)}"
 _fm_go_pilot_home="${FM_HOME:-$_fm_go_pilot_root}"
 _fm_go_pilot_cfg="${FM_CONFIG_OVERRIDE:-$_fm_go_pilot_home/config}/go-pilot"
 _fm_go_pilot_bin="$_fm_go_pilot_dir/go-pilot/env-cause"
+_fm_go_pilot_on=0
 if [ -f "$_fm_go_pilot_cfg" ] && [ -x "$_fm_go_pilot_bin" ]; then
   while IFS= read -r _fm_go_pilot_line || [ -n "$_fm_go_pilot_line" ]; do
     case "$_fm_go_pilot_line" in
       ''|'#'*) continue ;;
-      'env-cause') exec "$_fm_go_pilot_bin" "$@" ;;
+      'env-cause') _fm_go_pilot_on=1; break ;;
     esac
   done < "$_fm_go_pilot_cfg"
+  # Exec after the loop: inside it, stdin is still the config file.
+  if [ "$_fm_go_pilot_on" = 1 ]; then
+    exec "$_fm_go_pilot_bin" "$@"
+  fi
 fi
-unset _fm_go_pilot_dir _fm_go_pilot_root _fm_go_pilot_home _fm_go_pilot_cfg _fm_go_pilot_bin _fm_go_pilot_line
+unset _fm_go_pilot_dir _fm_go_pilot_root _fm_go_pilot_home _fm_go_pilot_cfg _fm_go_pilot_bin _fm_go_pilot_line _fm_go_pilot_on
 
 usage() {
   cat >&2 <<'EOF'
