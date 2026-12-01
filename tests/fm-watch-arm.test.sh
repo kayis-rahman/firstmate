@@ -1692,6 +1692,48 @@ test_watcher_exits_when_its_state_directory_is_removed() {
   pass "watch-arm: a watcher exits when its state directory is removed"
 }
 
+# The same when the directory goes later in a poll, after its home-gone check,
+# and breaks a step there: a fake command removes it at exactly the first call
+# naming the given path.
+assert_midpoll_state_removal_is_named() {  # <case> <command> <arg-glob> <step>
+  local dir home state fakebin armout
+  dir=$(make_case "$1")
+  home="$dir/home"
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  armout="$dir/arm.out"
+  mkdir -p "$home/data"
+  cat > "$fakebin/$2" <<SH
+#!/usr/bin/env bash
+if [ -e "$dir/remove-now" ]; then
+  for arg in "\$@"; do
+    case "\$arg" in
+      $3) rm -f "$dir/remove-now"; mv "$state" "$dir/removed-state"; break ;;
+    esac
+  done
+fi
+exec $(command -v "$2") "\$@"
+SH
+  chmod +x "$fakebin/$2"
+  start_owned_watcher "$home" "$state" "$fakebin" "$armout"
+
+  : > "$dir/remove-now"
+  wait_for_pid_gone "$WATCH_PID" 400 \
+    || { kill -TERM "$WATCH_PID" 2>/dev/null; fail "watcher pid $WATCH_PID outlived a state directory removed at $4"; }
+  wait_for_exit "$ARM_PID" 300 >/dev/null 2>&1 || true
+  grep -qF 'watcher: exiting - state directory' "$armout" \
+    || fail "watcher did not name a state directory removed at $4: $(cat "$armout")"
+  rm -rf "$dir/removed-state"
+  pass "watch-arm: a state directory removed at $4 is named"
+}
+
+test_watcher_names_a_state_directory_removed_mid_poll() {
+  assert_midpoll_state_removal_is_named state-gone-at-singleton cat \
+    '*/state/.watch.lock/pid' "the singleton read"
+  assert_midpoll_state_removal_is_named state-gone-at-recovery mktemp \
+    '*/state/.watcher-down.lock.owner.*' "the recovery check"
+}
+
 # The same for a deleted home whose state directory still exists elsewhere: the
 # lock is released through the ordinary cleanup so nothing stale is left behind.
 test_watcher_exits_when_its_home_is_removed() {
@@ -2035,6 +2077,7 @@ test_attached_arm_reports_the_delivered_wake_after_drain
 test_arm_refuses_an_unusable_launch_confirm_window
 test_arm_refuses_a_disposable_validation_checkout
 test_watcher_exits_when_its_state_directory_is_removed
+test_watcher_names_a_state_directory_removed_mid_poll
 test_watcher_exits_when_its_home_is_removed
 test_attached_arm_exits_when_its_root_is_removed
 test_reaper_stops_a_tracked_watcher
