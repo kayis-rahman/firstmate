@@ -206,7 +206,7 @@ test_agy_busy_signatures_are_harness_scoped() {
   pass "fm-composer-lib: agy delivery signatures never cross harnesses"
 }
 
-# Tails captured from a live agy 1.5.15 TUI (idle-survey.txt is the idle capture
+# Tails captured from a live agy 1.5.15 TUI (idle-survey.vt is the idle capture
 # with agy's feedback survey line added above the composer).
 test_agy_classify_needs_a_positive_row_for_busy_and_idle() {
   local statedir fixtures name want got
@@ -214,7 +214,7 @@ test_agy_classify_needs_a_positive_row_for_busy_and_idle() {
   fixtures="$ROOT/tests/fixtures/agy-1.5.15"
   for name in busy:busy idle:idle idle-survey:idle idle-background-task:unknown; do
     want="${name#*:} agy-regex"
-    got=$(fm_busy_classify tmux fake:win agy agy-case "$statedir" "$(cat "$fixtures/${name%:*}.txt")")
+    got=$(fm_busy_classify tmux fake:win agy agy-case "$statedir" "$(cat "$fixtures/${name%:*}.vt")")
     [ "$got" = "$want" ] || fail "${name%:*} must classify '$want', got '$got'"
   done
   got=$(fm_busy_classify tmux fake:win agy agy-case "$statedir" 'reply landed

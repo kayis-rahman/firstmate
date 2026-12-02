@@ -193,7 +193,7 @@ pass "a single Escape cancels the real agy turn"
 gone=
 for _ in $(seq 1 60); do
   current=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$TARGET" '#{pane_current_command}' 2>/dev/null || true)
-  case "$current" in *agy*) sleep 0.5 ;; *) gone=1; break ;; esac
+  case "$current" in *agy*|*antigravity*) sleep 0.5 ;; *) gone=1; break ;; esac
 done
 [ -n "$gone" ] || fail "/quit never stopped the real agy process"
 pass "/quit stops the real agy process"
