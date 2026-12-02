@@ -1012,6 +1012,19 @@ fm_busy_agy_tail_busy() {
     | grep -qiE 'esc[[:space:]]+to[[:space:]]+cancel'
 }
 
+# fm_busy_agy_tail_idle: AGY's positive idle signal. Consumes the tail on
+# stdin; 0 only when the LAST non-blank row is the idle status row, which begins
+# `? for shortcuts`, and that row carries no `N task(s)`/`N agent(s)`-style cell:
+# agy prints the same idle prefix while a background task it will resume on is
+# still running (verified live, agy 1.5.15). A missing busy marker alone is
+# never idle.
+fm_busy_agy_tail_idle() {
+  local row
+  row=$(grep -v '^[[:space:]]*$' | tail -1)
+  case "$row" in '? for shortcuts'*) ;; *) return 1 ;; esac
+  ! printf '%s\n' "$row" | grep -qE '[0-9]+ [a-z]+\(s\)'
+}
+
 # --- launch-prompt signatures (fm_busy_launch_prompt_parked) ----------------
 #
 # Each function consumes a captured pane tail on stdin (the caller's whole
@@ -1284,9 +1297,12 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
           return 0
         fi
       fi
-      # Best-effort like rovo: a long turn can scroll the busy marker out of
-      # the captured tail, so its absence means "can't tell," never idle.
-      if printf '%s' "$tail40" | fm_busy_agy_tail_busy; then
+      # Idle needs its own positive row (checked first, so worker prose that
+      # quotes the busy token above it cannot read as busy); a tail showing
+      # neither row means "can't tell," never idle.
+      if printf '%s' "$tail40" | fm_busy_agy_tail_idle; then
+        printf 'idle agy-regex'
+      elif printf '%s' "$tail40" | fm_busy_agy_tail_busy; then
         printf 'busy agy-regex'
       else
         printf 'unknown agy-regex'

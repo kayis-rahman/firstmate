@@ -135,6 +135,15 @@ printf '%s' "$screen" | grep -v '^[[:space:]]*$' | tail -12 | fm_busy_lines_matc
   && fail "harness=agy matched its own idle footer as busy" || true
 printf '%s' "$screen" | fm_busy_agy_tail_busy \
   && fail "the settled agy footer still matches the busy signature" || true
+printf '%s' "$screen" | fm_busy_agy_tail_idle \
+  || fail "$("$AGY_BIN" --version): the settled agy footer no longer matches fm_busy_agy_tail_idle"
+pass "the real agy idle footer matches fm_busy_agy_tail_idle"
+# shellcheck source=/dev/null
+. "$ROOT/bin/fm-agent-process-lib.sh"
+agy_proc=$("$REAL_TMUX" -L "$SOCKET" display-message -p -t "$TARGET" '#{pane_current_command}')
+[ "$(fm_agent_process_classify_name "$agy_proc")" = agent ] \
+  || fail "$("$AGY_BIN" --version): the live agy process '$agy_proc' is not classified as an agent"
+pass "the real agy process name is classified as an agent"
 
 # The dialog can outlive the turn it gated, so a still-rendered dialog must be
 # dismissed before steering anything: typed text would land in it instead of

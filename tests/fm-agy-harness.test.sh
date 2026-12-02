@@ -93,6 +93,23 @@ SH
   pass "fm-harness.sh: ancestry detects a natively-named agy command"
 }
 
+test_agy_ancestry_detects_the_cask_binary_name() {
+  local fakebin out
+  fakebin=$(fm_fakebin "$TMP_ROOT/anc-cask")
+  cat > "$fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"comm="*) printf '%s\n' '/opt/homebrew/Caskroom/antigravity-cli/1.5.15/antigravity'; exit 0 ;;
+  *"args="*) printf '%s\n' '/opt/homebrew/Caskroom/antigravity-cli/1.5.15/antigravity --prompt-interactive hi'; exit 0 ;;
+esac
+exit 1
+SH
+  chmod +x "$fakebin/ps"
+  out=$(PATH="$fakebin:$PATH" "$HARNESS")
+  [ "$out" = agy ] || fail "the cask's antigravity process must detect as agy, got '$out'"
+  pass "fm-harness.sh: ancestry detects the cask's antigravity binary"
+}
+
 test_agy_ancestry_rejects_unrelated_mentions() {
   local fakebin out
   fakebin=$(fm_fakebin "$TMP_ROOT/anc-negatives")
@@ -189,16 +206,27 @@ test_agy_busy_signatures_are_harness_scoped() {
   pass "fm-composer-lib: agy delivery signatures never cross harnesses"
 }
 
-test_agy_classify_reports_unknown_when_the_marker_scrolls_out() {
-  local statedir busy idle
+# Tails captured from a live agy 1.5.15 TUI (idle-survey.txt is the idle capture
+# with agy's feedback survey line added above the composer).
+test_agy_classify_needs_a_positive_row_for_busy_and_idle() {
+  local statedir fixtures name want got
   statedir="$TMP_ROOT/classify"; mkdir -p "$statedir"
-  busy=$(fm_busy_classify tmux fake:win agy agy-case-1 "$statedir" 'turn running
-esc to cancel                                                           Gemini 3.8 Flash · low')
-  [ "$busy" = "busy agy-regex" ] || fail "a busy tail must classify busy agy-regex, got '$busy'"
-  idle=$(fm_busy_classify tmux fake:win agy agy-case-2 "$statedir" 'reply landed
-? for shortcuts                                                         Gemini 3.8 Flash · low')
-  [ "$idle" = "unknown agy-regex" ] || fail "a scrolled-out marker must classify unknown, got '$idle'"
-  pass "fm-busy-lib: agy classifies busy on its marker and unknown without it"
+  fixtures="$ROOT/tests/fixtures/agy-1.5.15"
+  for name in busy:busy idle:idle idle-survey:idle idle-background-task:unknown; do
+    want="${name#*:} agy-regex"
+    got=$(fm_busy_classify tmux fake:win agy agy-case "$statedir" "$(cat "$fixtures/${name%:*}.txt")")
+    [ "$got" = "$want" ] || fail "${name%:*} must classify '$want', got '$got'"
+  done
+  got=$(fm_busy_classify tmux fake:win agy agy-case "$statedir" 'reply landed
+>')
+  [ "$got" = "unknown agy-regex" ] || fail "a missing marker must classify unknown, got '$got'"
+  got=$(fm_busy_classify tmux fake:win agy agy-case "$statedir" '? for shortcuts
+later output')
+  [ "$got" = "unknown agy-regex" ] || fail "a scrolled-up idle row must not read idle, got '$got'"
+  got=$(fm_busy_classify tmux fake:win agy agy-case "$statedir" 'the footer says esc to cancel
+? for shortcuts                                                  auto · Gemini 4 Hydrogen · low')
+  [ "$got" = "idle agy-regex" ] || fail "quoted busy text above the idle row must read idle, got '$got'"
+  pass "fm-busy-lib: agy classifies busy and idle only from their own status rows"
 }
 
 test_agy_tmux_names_the_native_binary_an_agent() {
@@ -208,6 +236,8 @@ test_agy_tmux_names_the_native_binary_an_agent() {
   fm_backend_source tmux || fail "fm_backend_source tmux failed"
   got=$(fm_agent_process_classify_name agy)
   [ "$got" = agent ] || fail "tmux liveness must read the agy binary as an agent, got '$got'"
+  got=$(fm_agent_process_classify_name /opt/homebrew/Caskroom/antigravity-cli/1.5.15/antigravity)
+  [ "$got" = agent ] || fail "the cask's antigravity binary must read as an agent, got '$got'"
   got=$(fm_agent_process_classify_name magyk)
   [ "$got" = other ] || fail "tmux liveness must not read magyk as an agent, got '$got'"
   got=$(fm_agent_process_classify_name bash)
@@ -915,12 +945,13 @@ test_agy_spawn_arms_no_busy_wiring() {
 }
 
 test_agy_ancestry_detects_the_native_command_name
+test_agy_ancestry_detects_the_cask_binary_name
 test_agy_ancestry_rejects_unrelated_mentions
 test_agy_claims_no_inherited_launcher_marker
 test_agy_control_mechanics_are_the_verified_ones
 test_agy_busy_tail_needs_the_pinned_status_row
 test_agy_busy_signatures_are_harness_scoped
-test_agy_classify_reports_unknown_when_the_marker_scrolls_out
+test_agy_classify_needs_a_positive_row_for_busy_and_idle
 test_agy_tmux_names_the_native_binary_an_agent
 test_herdr_done_with_live_registry_stays_live
 test_herdr_registered_status_over_a_shell_only_pane_is_stale_not_live

@@ -51,7 +51,7 @@ agy is included in the session-lock name vocabulary in `../../../../../bin/fm-se
 ## Worker busy state and turn end
 
 `../../../../../bin/fm-spawn.sh` arms no busy generation for agy and writes no sidecar, exactly because no writer could ever clear a seeded record.
-`fm_busy_agy_tail_busy` matches the pinned `esc to cancel` status row alone, hardcoded with no environment override, and `fm_busy_classify` reports `unknown agy-regex` rather than idle when it is absent, because a long turn can scroll the marker out of the captured tail.
+`bin/fm-busy-lib.sh` owns both rendered signatures, hardcoded with no environment override: idle only from the idle status row, busy from the `esc to cancel` row, and `unknown agy-regex` when neither shows, including while a background task is running.
 Teardown removes nothing agy-specific because the spawn leaves nothing behind.
 
 ## Primary and secondmate integration

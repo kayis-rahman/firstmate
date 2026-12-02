@@ -1,0 +1,12 @@
+    ▀▀▀▀▀▀▀▀      Gemini 4 Hydrogen (Low)
+   ▄▀▀    ▀▀▄     /tmp/ws
+  ▄▀▀      ▀▀▄
+────────────────────────────────────────────────────────────
+> Run the shell command: sleep 40 (wait for it to finish), then reply with exactly DONE
+● Ran (sleep 40) (ctrl+o to expand)
+  Running sleep 40 in the background and waiting for it to finish.
+  DONE
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                                                           auto · Gemini 4 Hydrogen · low

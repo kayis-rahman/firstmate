@@ -109,7 +109,14 @@ The completed turn showed the reply, then the idle composer:
 `fm_busy_agy_tail_busy` and the delivery guard in `bin/fm-composer-lib.sh` match the `esc to cancel` token alone: the TUI pins that status row to the bottom of the pane for the whole turn, and the idle row replaces it with `? for shortcuts`.
 The `Generating...` spinner word is deliberately not a signal: it is a free-floating output line, so ordinary worker output such as `Generating report...` would otherwise classify an idle worker as busy or acknowledge a submit that did not land.
 No busy phase without the status row was observed live; every captured mid-turn frame carried it.
-`fm_busy_classify` reports `unknown agy-regex` when the token is absent, because a long turn can scroll the marker out of the captured tail.
+Idle needs its own positive evidence, verified live on agy 1.5.15 (2026-12-02, macOS, tmux 3.8, and a Rex-backed task pane): `fm_busy_agy_tail_idle` reads the last non-blank row and requires it to begin `? for shortcuts`.
+While a background task runs, that same row ends `· 1 task(s) · /tasks`, so a row carrying an `(s)` count is not idle.
+Unsent composer text and the `?` shortcuts overlay drop the token, and the `/` menu shows `esc to cancel`.
+`fm_busy_classify` reports `unknown agy-regex` when neither row shows.
+The `How's the CLI experience so far?` survey could not be provoked; its portable fixture adds that line to a real idle capture.
+The captured tails are in `tests/fixtures/agy-1.5.15/`.
+
+On macOS the Homebrew cask's `agy` wrapper execs a binary named `antigravity`, so `ps -o comm=`, tmux `#{pane_current_command}`, and the Rex process view all name `antigravity`, not `agy`; both names are anchored in the process, ancestry, and session-lock vocabularies.
 The signature is hardcoded with no environment override, so a stray variable can never change worker-state classification.
 Herdr's own registry agreed throughout: `agent get` reported `agent_status=working` mid-turn and `idle` after, so on Herdr the native verdict carries busy with no new code.
 
