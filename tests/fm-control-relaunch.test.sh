@@ -1452,6 +1452,8 @@ test_lean_and_bundles_follow_the_relaunch() {
     "the replacement worker must stay lean and keep its bundle"
   [ "$(meta_field "$dir" "$id" lean)" = 1 ] || fail "the republished record lost the lean setting"
   [ "$(meta_field "$dir" "$id" skill_bundles)" = ship ] || fail "the republished record lost the bundle"
+  jq -e --arg dir "$(cd "$dir/bundles/ship" && pwd -P)" '.projects[$dir].hasTrustDialogAccepted == true' \
+    "$dir/user-home/.claude.json" >/dev/null || fail "the relaunch did not pre-register trust for its bundle directory"
   pass "fm-control relaunch: a replacement keeps --lean and its skill bundles, and refuses before stopping"
 }
 

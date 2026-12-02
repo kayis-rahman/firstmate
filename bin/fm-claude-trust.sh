@@ -11,12 +11,15 @@
 # Usage: fm-claude-trust.sh <worktree> <project>
 #        fm-claude-trust.sh --secondmate-home <home> <id>
 #        fm-claude-trust.sh --lab-home <home>
+#        fm-claude-trust.sh --skill-bundles <config-dir> <name>[,<name>...]
 #   <worktree>  the isolated task worktree this spawn launches into
 #   <project>   the primary checkout that worktree belongs to
 #   <home>      the seeded secondmate home this spawn launches into
 #   <id>        the secondmate id that home must already be marked for
 #   --lab-home  the disposable lab home bin/fm-live-lab.sh launches a lab
 #               primary in
+#   --skill-bundles  the directories this home's <config-dir>/skill-bundles maps
+#               those names to, which the launch passes as --add-dir
 # Prints one line naming what it registered; refuses loudly on anything else.
 #
 # WHY THIS EXISTS. Claude Code gates a folder it has never seen behind an
@@ -158,13 +161,25 @@
 # trust-only for the same reason as a secondmate home, and bin/fm-live-lab.sh
 # removes the entry again when it tears the lab down.
 #
+# SKILL-BUNDLE MODE. Claude Code asks "Adding a new directory" at startup for an
+# untrusted --add-dir directory, cursor on "No, exit", and its "Yes, add it"
+# answer lasts for that session only, so every fresh spawn and relaunch with a
+# skill bundle meets it. Verified 2026-12-02 on 2.1.334: the standing record is
+# projects[<dir>].hasTrustDialogAccepted. Claude Code also accepts the entry of
+# the repository holding the directory, but that trusts every bundle and
+# worktree in it, so only the bundle directory itself is recorded. The scope
+# evidence is the home's own config/skill-bundles table: names are resolved
+# through bin/fm-lean-launch-lib.sh, never taken as paths from the caller.
+# It is trust-only.
+#
 # Only the launching user's own store is written. In worktree mode: the
 # projects entries for the worktree path and the resolved canonical project
 # path in ${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json, which must be a regular
 # file this uid owns; every unrelated key and project entry is preserved, and
 # both entries land in one atomic replacement. In secondmate-home and lab-home
 # mode: the single projects entry for the registered home path, same store,
-# same atomic replacement. fm-spawn.sh forwards CLAUDE_CONFIG_DIR onto the
+# same atomic replacement. In skill-bundle mode: one entry per bundle directory,
+# all in one replacement. fm-spawn.sh forwards CLAUDE_CONFIG_DIR onto the
 # claude launch verbatim rather than resolving it, and the pane starts in the
 # registered directory, so only an absolute value names the same store on both sides; a
 # relative one is refused below rather than guessed at.
@@ -189,6 +204,7 @@ usage() {
   echo "usage: fm-claude-trust.sh <worktree> <project>" >&2
   echo "       fm-claude-trust.sh --secondmate-home <home> <id>" >&2
   echo "       fm-claude-trust.sh --lab-home <home>" >&2
+  echo "       fm-claude-trust.sh --skill-bundles <config-dir> <name>[,<name>...]" >&2
   exit 2
 }
 
@@ -212,6 +228,16 @@ case "${1:-}" in
     PROJ_ARG=
     SCOPE_NOUN="lab home"
     ;;
+  --skill-bundles)
+    [ "$#" -eq 3 ] && [ -n "$3" ] || usage
+    MODE=skill-bundles
+    TARGET_ARG=
+    SUB_ID=
+    PROJ_ARG=
+    SCOPE_NOUN="skill bundle directory"
+    BUNDLE_CONFIG=$2
+    BUNDLE_NAMES=$3
+    ;;
   '' | -h | --help)
     usage
     ;;
@@ -229,6 +255,8 @@ refuse() { echo "error: refusing to pre-register Claude trust: $1" >&2; exit 1; 
 
 # shellcheck source=bin/fm-gate-refuse-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/fm-gate-refuse-lib.sh"
+# shellcheck source=bin/fm-lean-launch-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/fm-lean-launch-lib.sh"
 
 real_dir() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
 
@@ -245,8 +273,22 @@ common_dir_of() {
   (cd -P -- "$dir" && real_dir "$common")
 }
 
-TARGET_REAL=$(real_dir "$TARGET_ARG") || true
-[ -n "$TARGET_REAL" ] || refuse "$SCOPE_NOUN '$TARGET_ARG' is not an accessible directory"
+TARGET_ARGS=("$TARGET_ARG")
+if [ "$MODE" = skill-bundles ]; then
+  TARGET_ARGS=()
+  IFS=, read -r -a bundle_names <<<"$BUNDLE_NAMES"
+  for bundle_name in "${bundle_names[@]}"; do
+    bundle_dir=$(fm_skill_bundle_dir "$BUNDLE_CONFIG" "$bundle_name") || refuse "skill bundle '$bundle_name' is not usable"
+    TARGET_ARGS+=("$bundle_dir")
+  done
+fi
+TARGETS=()
+for target_arg in "${TARGET_ARGS[@]}"; do
+  target_real=$(real_dir "$target_arg") || true
+  [ -n "$target_real" ] || refuse "$SCOPE_NOUN '$target_arg' is not an accessible directory"
+  TARGETS+=("$target_real")
+done
+TARGET_REAL=${TARGETS[0]}
 if [ "$MODE" = worktree ]; then
   PROJ_REAL=$(real_dir "$PROJ_ARG") || true
   [ -n "$PROJ_REAL" ] || refuse "project '$PROJ_ARG' is not an accessible directory"
@@ -274,14 +316,15 @@ fi
 [ -n "$CONFIG_DIR_REAL" ] || refuse "Claude config directory '$CONFIG_DIR' does not exist and could not be created"
 
 # The filesystem root, a home directory, and the config directory are never
-# something this registers, in either mode. Checked explicitly so the refusal
+# something this registers, in any mode. Checked explicitly so the refusal
 # names the real reason instead of the scope verdict behind it.
-[ "$TARGET_REAL" != / ] || refuse "'/' is the filesystem root, not a $SCOPE_NOUN"
-[ "$TARGET_REAL" != "$CONFIG_DIR_REAL" ] || refuse "'$TARGET_REAL' is the Claude config directory, not a $SCOPE_NOUN"
-if [ -n "${HOME:-}" ]; then
-  HOME_REAL=$(real_dir "$HOME") || true
-  [ "$TARGET_REAL" != "${HOME_REAL:-}" ] || refuse "'$TARGET_REAL' is the home directory, not a $SCOPE_NOUN"
-fi
+HOME_REAL=
+[ -z "${HOME:-}" ] || HOME_REAL=$(real_dir "$HOME") || true
+for target_real in "${TARGETS[@]}"; do
+  [ "$target_real" != / ] || refuse "'/' is the filesystem root, not a $SCOPE_NOUN"
+  [ "$target_real" != "$CONFIG_DIR_REAL" ] || refuse "'$target_real' is the Claude config directory, not a $SCOPE_NOUN"
+  [ "$target_real" != "$HOME_REAL" ] || refuse "'$target_real' is the home directory, not a $SCOPE_NOUN"
+done
 
 if [ "$MODE" = worktree ]; then
   WT_TOP=$(git -C "$TARGET_REAL" rev-parse --show-toplevel 2>/dev/null) || true
@@ -345,7 +388,7 @@ elif [ "$MODE" = lab-home ]; then
   LAB_COMMON=$(common_dir_of "$TARGET_REAL") || true
   [ -n "$LAB_GIT_DIR" ] && [ "$LAB_GIT_DIR" = "$LAB_COMMON" ] \
     || refuse "'$TARGET_REAL' is a linked worktree, not the primary checkout a lab primary launches in"
-else
+elif [ "$MODE" = secondmate-home ]; then
   # The seed evidence, in the order that names the most useful reason first: the
   # marker decides whether this is a secondmate home at all, the id decides
   # whose, and the instance files and operational directories decide whether it
@@ -433,7 +476,8 @@ fi
 # entry in the same read-modify-write attempt, so a single rename either
 # records all of it or none of it - there is no state where the worktree entry
 # is fresh and the project entry stale, or the other way round. In
-# secondmate-home mode only the single home entry is written.
+# secondmate-home mode only the single home entry is written, and in
+# skill-bundles mode one entry per bundle directory.
 #
 # The two external-imports flags (worktree mode only) are gated separately
 # from the trust flag, because they are a CONSENT grant, not a pre-approval
@@ -458,13 +502,13 @@ IMPORT_FLAGS='["hasClaudeMdExternalIncludesApproved","hasClaudeMdExternalInclude
 if [ "$MODE" = worktree ]; then
   WRITE_ARGS=("$STORE" "$MODE" "$TARGET_REAL" "$PROJ_CANON" "$TRUST_FLAG" "$IMPORT_FLAGS")
 else
-  WRITE_ARGS=("$STORE" "$MODE" "$TARGET_REAL" "" "$TRUST_FLAG" "$IMPORT_FLAGS")
+  WRITE_ARGS=("$STORE" "$MODE" "" "" "$TRUST_FLAG" "$IMPORT_FLAGS" "${TARGETS[@]}")
 fi
 if ! node - "${WRITE_ARGS[@]}" <<'NODE'
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const [store, mode, target, project, trustFlag, importFlagsJson] = process.argv.slice(2);
+const [store, mode, target, project, trustFlag, importFlagsJson, ...targets] = process.argv.slice(2);
 const importFlags = JSON.parse(importFlagsJson);
 const readStore = () => {
   try {
@@ -537,8 +581,8 @@ const attempt = () => {
     setFlags(projects, project, projectFlags);
     keys = [[target, targetFlags], [project, projectFlags]];
   } else {
-    setFlags(projects, target, [trustFlag]);
-    keys = [[target, [trustFlag]]];
+    keys = targets.map((dir) => [dir, [trustFlag]]);
+    for (const [dir, flags] of keys) setFlags(projects, dir, flags);
   }
   // Unpredictable name plus an exclusive create: the config directory may be
   // writable by another local account, and a predictable path could be
@@ -577,18 +621,18 @@ try {
   console.error(`error: ${err.message}`);
   process.exit(1);
 }
-console.error(`error: ${store} did not retain trust for ${target}${project ? ` and ${project}` : ""} after 3 attempts`);
+console.error(`error: ${store} did not retain trust for ${target || targets.join(", ")}${project ? ` and ${project}` : ""} after 3 attempts`);
 process.exit(1);
 NODE
 then
   if [ "$MODE" = worktree ]; then
     refuse "could not record trust for '$TARGET_REAL' and project '$PROJ_CANON' in '$STORE'"
   else
-    refuse "could not record trust for '$TARGET_REAL' in '$STORE'"
+    refuse "could not record trust for ${TARGETS[*]} in '$STORE'"
   fi
 fi
 
-echo "trusted: $TARGET_REAL"
+printf 'trusted: %s\n' "${TARGETS[@]}"
 if [ "$MODE" = worktree ]; then
   echo "trusted (project root): $PROJ_CANON"
 fi

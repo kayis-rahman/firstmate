@@ -47,6 +47,9 @@ Inspect the session to identify which dialog is on screen, and report it rather 
 A launch under `config/claude-permission-mode=auto` never meets the bypass confirmation, because it does not request bypass mode: on 2.1.269 `claude --permission-mode auto` reached the composer directly with the footer `⏵⏵ auto mode on (shift+tab to cycle)`, so a captain who refuses the bypass dialog selects `auto` there instead of accepting it.
 The workspace-trust dialog is unaffected by the permission mode and still needs the pre-registration above.
 
+A ship or scout launched with skill bundles passes each bundle directory as `--add-dir`, and Claude gates an untrusted added directory behind its own startup dialog ("Adding a new directory", cursor on "No, exit") whose "Yes, add it" lasts one session only.
+Every such spawn and relaunch therefore also pre-registers each bundle directory (`../../../bin/fm-claude-trust.sh --skill-bundles`), and refuses the launch when that fails.
+
 ## Composer ghost
 
 Completed turns can render dim predicted text inside an empty composer, indistinguishable in plain `tmux capture-pane`.

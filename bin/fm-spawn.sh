@@ -6526,6 +6526,12 @@ claude*)
     echo "error: could not pre-register Claude workspace trust for $WT; refusing to launch a claude worker that would wedge on the trust dialog; $(spawn_endpoint_hint)" >&2
     exit 1
   fi
+  # Each skill bundle is an --add-dir with its own startup trust dialog.
+  if [ -n "$SKILL_BUNDLES" ] &&
+    ! "$FM_ROOT/bin/fm-claude-trust.sh" --skill-bundles "$CONFIG" "$SKILL_BUNDLES" >/dev/null; then
+    echo "error: could not pre-register Claude trust for skill bundles $SKILL_BUNDLES; refusing to launch a claude worker that would wedge on the added-directory dialog; $(spawn_endpoint_hint)" >&2
+    exit 1
+  fi
   ;;
 agy)
   if [ "$KIND" = secondmate ]; then

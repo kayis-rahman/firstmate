@@ -676,6 +676,71 @@ test_claude_spawn_pretrusts_its_worktree_and_reaches_the_brief() {
   pass "fm-spawn.sh: a claude spawn pre-trusts its worktree and launches with a readable brief doorbell"
 }
 
+# write_bundles <config-dir> <name>...: a skill-bundle table naming one real
+# bundle directory per name under <config-dir>/bundles.
+write_bundles() {
+  local config=$1 name
+  shift
+  mkdir -p "$config"
+  : >"$config/skill-bundles"
+  for name in "$@"; do
+    mkdir -p "$config/bundles/$name/.claude/skills"
+    printf '%s %s\n' "$name" "$config/bundles/$name" >>"$config/skill-bundles"
+  done
+}
+
+test_skill_bundle_directories_are_trusted_and_nothing_wider() {
+  local config table out
+  config="$TMP_ROOT/bundles/claude-config"
+  table="$TMP_ROOT/bundles/table"
+  mkdir -p "$config"
+  write_bundles "$table" ship apple-ui unused
+  out=$(CLAUDE_CONFIG_DIR="$config" HOME="$config" "$TRUST" --skill-bundles "$table" ship,apple-ui 2>&1)
+  expect_code 0 $? "named skill bundles must be trusted: $out"
+  assert_trusted "$config/.claude.json" "$table/bundles/ship" "the first bundle directory was not trusted"
+  assert_trusted "$config/.claude.json" "$table/bundles/apple-ui" "the second bundle directory was not trusted"
+  [ "$(trusted_paths "$config/.claude.json" | wc -l | tr -d ' ')" = 2 ] \
+    || fail "something other than the two named bundle directories was trusted"
+  pass "fm-claude-trust.sh: exactly the named skill bundle directories are trusted"
+}
+
+test_skill_bundle_refusals_write_nothing() {
+  local config table out
+  config="$TMP_ROOT/bundle-refusals/claude-config"
+  table="$TMP_ROOT/bundle-refusals/table"
+  mkdir -p "$config/.claude/skills"
+  write_bundles "$table" ship
+  out=$(CLAUDE_CONFIG_DIR="$config" HOME="$config" "$TRUST" --skill-bundles "$table" ship,nope 2>&1)
+  expect_code 1 $? "an unknown bundle name must be refused: $out"
+  printf 'home %s\n' "$config" >>"$table/skill-bundles"
+  out=$(CLAUDE_CONFIG_DIR="$config" HOME="$config" "$TRUST" --skill-bundles "$table" ship,home 2>&1)
+  expect_code 1 $? "a bundle mapped to the config or home directory must be refused: $out"
+  assert_absent "$config/.claude.json" "a refused bundle registration still wrote the store"
+  pass "fm-claude-trust.sh: an unusable or over-broad skill bundle refuses the whole registration"
+}
+
+test_claude_spawn_pretrusts_its_skill_bundle_directories() {
+  local case_dir home proj wt config fakebin out
+  case_dir="$TMP_ROOT/spawn-bundles"
+  home="$case_dir/home"
+  proj="$case_dir/project"
+  wt="$case_dir/wt"
+  config="$case_dir/claude-config"
+  mkdir -p "$config"
+  fakebin=$(make_spawn_fakebin "$case_dir/fake" claude)
+  fm_test_spawn_home "$home" claude
+  write_bundles "$home/config" ship
+  fm_git_worktree "$proj" "$wt" wt-spawn-bundles
+  fm_test_spawn_brief "$home" trustbundle
+  out=$(FM_TEST_CLAUDE_CONFIG_DIR="$config" FM_FAKE_LAUNCH_LOG="$case_dir/launch.log" \
+    fm_test_run_spawn "$home" "$wt" "$fakebin" trustbundle "$proj" claude \
+    --mode no-mistakes --yolo off --skill-bundle ship)
+  expect_code 0 $? "the claude spawn with a skill bundle must succeed: $out"
+  assert_trusted "$config/.claude.json" "$home/config/bundles/ship" \
+    "the claude spawn did not pre-register trust for its skill bundle directory"
+  pass "fm-spawn.sh: a claude spawn pre-trusts its skill bundle directories"
+}
+
 # A secondmate home is the second directory a claude launch starts in, and it is
 # as unseen by Claude as a fresh worktree. The standalone-clone shape is the one
 # that wedged in production: the trust step was skipped for every secondmate, so
@@ -864,6 +929,9 @@ test_missing_node_is_refused
 test_scope_refusal_stays_fail_closed_without_node
 test_claude_spawn_pretrusts_its_worktree_and_reaches_the_brief
 test_refused_spawn_leaves_no_task_state
+test_skill_bundle_directories_are_trusted_and_nothing_wider
+test_skill_bundle_refusals_write_nothing
+test_claude_spawn_pretrusts_its_skill_bundle_directories
 test_secondmate_standalone_clone_home_is_trusted
 test_secondmate_leased_worktree_home_is_trusted
 test_secondmate_home_trust_refuses_everything_unseeded
