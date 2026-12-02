@@ -93,6 +93,9 @@ HELPER="$SCRIPT_DIR/fm-lavish-url.py"
 SNAPSHOTS="$FM_HOME/.lavish/snapshots"
 export FM_HOME
 
+# shellcheck source=bin/fm-lavish-env-lib.sh
+. "$SCRIPT_DIR/fm-lavish-env-lib.sh"
+
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 usage() { sed -n '2,/^set -u$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; exit 2; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required"; }
@@ -291,6 +294,7 @@ PYCLAIM
   # session from a refused one, so the server's own listing must show it open
   # before anything arms a poll on it.
   # A snapshot that never reaches a live session is withdrawn, not left behind.
+  fm_lavish_allowed_hosts_export "$CONFIG" || exit 1
   if ! out=$(lavish-axi "$snap"); then
     rm -f -- "$snap" "$meta"
     die "lavish-axi could not open $snap"

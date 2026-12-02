@@ -21,6 +21,9 @@ fi
 unset _fm_go_pilot_dir _fm_go_pilot_root _fm_go_pilot_home _fm_go_pilot_cfg _fm_go_pilot_bin _fm_go_pilot_line _fm_go_pilot_on
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 FM_HOME=${FM_HOME:-$(cd "$ROOT" && pwd -P)}
+# shellcheck source=bin/fm-lavish-env-lib.sh
+. "$ROOT/bin/fm-lavish-env-lib.sh"
+fm_lavish_allowed_hosts_export "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" || exit 1
 usage() { echo 'usage: fm-lavish-capture.sh [--loop] <board.html>'; }
 loop=0
 if [ "${1:-}" = --loop ]; then loop=1; shift; fi

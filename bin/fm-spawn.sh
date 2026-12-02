@@ -854,6 +854,8 @@ PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 # shellcheck source=bin/fm-config-inherit-lib.sh
 . "$SCRIPT_DIR/fm-config-inherit-lib.sh"
+# shellcheck source=bin/fm-lavish-env-lib.sh
+. "$SCRIPT_DIR/fm-lavish-env-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
 # shellcheck source=bin/fm-lean-launch-lib.sh
@@ -971,6 +973,9 @@ if [ "$LAVISH_AXI_HOST_CONFIG_PRESENT" = 1 ]; then
       ;;
   esac
 fi
+fm_lavish_allowed_hosts_read "$CONFIG" || exit 1
+LAVISH_AXI_ALLOWED_HOSTS_CONFIG_PRESENT=$FM_LAVISH_ALLOWED_HOSTS_PRESENT
+LAVISH_AXI_ALLOWED_HOSTS=$FM_LAVISH_ALLOWED_HOSTS
 if ! KEEP_AI_TRAILERS=$(fm_config_source_present "$CONFIG/keep-ai-trailers"); then
   exit 1
 fi
@@ -8167,6 +8172,9 @@ $(shell_quote "$FM_ROOT/bin/fm-osc7501.sh") disarm --state $(shell_quote "$STATE
 if [ "$LAVISH_AXI_HOST_CONFIG_PRESENT" = 1 ]; then
   LAUNCH="export LAVISH_AXI_HOST=$(shell_quote "$LAVISH_AXI_HOST"); $LAUNCH"
 fi
+if [ "$LAVISH_AXI_ALLOWED_HOSTS_CONFIG_PRESENT" = 1 ]; then
+  LAUNCH="export LAVISH_AXI_ALLOWED_HOSTS=$(shell_quote "$LAVISH_AXI_ALLOWED_HOSTS"); $LAUNCH"
+fi
 # Every launch also exports the absolute path of this task's steering inbox, so
 # the constant doorbell line (bin/fm-task-inbox-lib.sh) can name
 # "$FM_TASK_INBOX" instead of a path that grows with the home's depth. Like the
@@ -8240,6 +8248,9 @@ if [ "$BACKEND" = t3code ]; then
   if [ "$LAVISH_AXI_HOST_CONFIG_PRESENT" = 1 ]; then
     T3CODE_ENV+=("LAVISH_AXI_HOST=$LAVISH_AXI_HOST")
   fi
+  if [ "$LAVISH_AXI_ALLOWED_HOSTS_CONFIG_PRESENT" = 1 ]; then
+    T3CODE_ENV+=("LAVISH_AXI_ALLOWED_HOSTS=$LAVISH_AXI_ALLOWED_HOSTS")
+  fi
   if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     T3CODE_ENV+=("FM_TASK_ID=$ID" "FM_HOME=$FM_HOME")
   fi
@@ -8284,6 +8295,9 @@ spawn_send_text_line "$T" "export CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS=$LAUNCH_CH
 if [ "$LAVISH_AXI_HOST_CONFIG_PRESENT" = 1 ]; then
   spawn_send_text_line "$T" "export LAVISH_AXI_HOST=$(shell_quote "$LAVISH_AXI_HOST")"
 fi
+if [ "$LAVISH_AXI_ALLOWED_HOSTS_CONFIG_PRESENT" = 1 ]; then
+  spawn_send_text_line "$T" "export LAVISH_AXI_ALLOWED_HOSTS=$(shell_quote "$LAVISH_AXI_ALLOWED_HOSTS")"
+fi
 # Mark the pane as a task worker so bin/fm-test-run.sh can refuse to run the
 # suite in the repository's primary checkout. Ship and scout workers are the
 # ones assigned an isolated worktree; a secondmate runs its own home instead.
@@ -8326,7 +8340,7 @@ if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
     TERM_PROGRAM REX_SESSION REX_BLOCK REX_SERVER REX_BIN_DIR \
     TERN_IDENTITY TERN_PANE TERN_PANE_SOCKET TERN_WINDOW_KEY TERN_WINDOW_SOCKET \
     HC_SESSION HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE \
-    FM_TASK_ID COMPACT_ADVISER_DISABLE LAVISH_AXI_HOST \
+    FM_TASK_ID COMPACT_ADVISER_DISABLE LAVISH_AXI_HOST LAVISH_AXI_ALLOWED_HOSTS \
     $LAUNCH_ENV_FORWARD_NAMES; do
     if [ "$env_name" = COMPACT_ADVISER_DISABLE ] && [ -n "$AGY_AUTOCOMPACT_EVENT_FILE" ]; then
       continue

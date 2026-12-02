@@ -2089,6 +2089,14 @@ When the file is absent, worker launches do not add a board address and retain t
 Malformed or unreadable values refuse the launch before the worker starts.
 The address selects the existing shared server; it does not authorize starting or stopping the server, and the Lavish startup crash remains a vendor-tool concern.
 
+## Lavish allowed hosts (config/lavish-axi-allowed-hosts)
+
+The optional local, gitignored `config/lavish-axi-allowed-hosts` lists one or more whitespace-separated allowed `Host` header entries for the per-machine Lavish server (for example a Tailscale MagicDNS hostname with and without `:4387`).
+Firstmate normalizes whitespace (including newlines) to single spaces and exports `LAVISH_AXI_ALLOWED_HOSTS` into every worker launch and every Lavish board open, reopen, poll, reply, and URL-snapshot command, and inherits the file into secondmate homes.
+This keeps reverse-proxy and Tailscale hosts allowed across server restarts even when a process runs with a different `HOME` or without shell rc files.
+When the file is absent, Firstmate preserves the ambient `LAVISH_AXI_ALLOWED_HOSTS` environment.
+Malformed, empty, or unreadable values fail closed before invoking `lavish-axi` or launching the worker.
+
 ## Lavish URL domain map (config/lavish-url-domains)
 
 The optional local, gitignored `config/lavish-url-domains` maps captured website hosts to registered projects for `/lavish-url` feedback routing.

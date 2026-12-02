@@ -158,6 +158,8 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-procevent-lib.sh
 . "$SCRIPT_DIR/fm-procevent-lib.sh"
+# shellcheck source=bin/fm-lavish-env-lib.sh
+. "$SCRIPT_DIR/fm-lavish-env-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 usage() { sed -n '2,/^set -u$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; exit 2; }
@@ -207,6 +209,7 @@ lavish_reply_compatible() {
 
 post_lavish_reply() {  # <artifact> <reply-file>
   local output
+  fm_lavish_allowed_hosts_export "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" || exit 1
   if ! output=$(lavish-axi reply "$1" --agent-reply-file "$2" 2>&1); then
     [ -n "$output" ] || output="lavish-axi reply exited nonzero"
     die "Lavish did not accept the staged reply: $output"
@@ -256,6 +259,7 @@ cmd_arm() {
   [ -n "$artifact" ] || usage
   [ -z "$reply_file" ] || [ -n "$task" ] || usage
   command -v lavish-axi >/dev/null 2>&1 || die "lavish-axi is not installed"
+  fm_lavish_allowed_hosts_export "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" || exit 1
   poll_retry_delay >/dev/null
   id=$(cmd_source_id "$artifact") || exit 1
   real=$(perl -MCwd=realpath -e '$p = realpath($ARGV[0]); defined($p) or exit 1; print "$p\n"' "$artifact" 2>/dev/null) \
@@ -413,6 +417,7 @@ cmd_poll() {
     usage
   fi
   command -v lavish-axi >/dev/null 2>&1 || die "lavish-axi is not installed"
+  fm_lavish_allowed_hosts_export "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" || exit 1
   delay=$(poll_retry_delay) || exit 1
   response=$(mktemp "${TMPDIR:-/tmp}/fm-lavish-poll.XXXXXX") || die "cannot stage the poll response"
   printf -v cleanup_command 'rm -f -- %q' "$response"
