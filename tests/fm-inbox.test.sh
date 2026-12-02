@@ -429,6 +429,20 @@ assert_equals "$third" "$(printf '%s' "$after_lost" | json_get replies 0 id)" \
   "a reply recorded after the counter was lost is still after the client cursor"
 pass "the reply cursor never goes backwards when the sequence counter is lost"
 
+# Losing the whole reply directory must not restart the numbering either.
+lost_cursor=$(run_inbox "$home" receipts --all-replies | json_get reply_cursor)
+rm -rf "$home/state/inbox/.replies"
+fourth="1700000000-nnnnnn"
+printf 'id=%s\nat=2026-01-01T00:00:00Z\nsource=text\nannounce_marker=1\n--\norder four\n' \
+  "$fourth" > "$home/state/inbox/$fourth.note"
+sleep 1
+run_inbox "$home" reply "$fourth" "answer four" >/dev/null || fail "fourth reply failed"
+after_wiped=$(run_inbox "$home" receipts --after "$lost_cursor") \
+  || fail "receipts after lost replies should succeed"
+assert_equals "$fourth" "$(printf '%s' "$after_wiped" | json_get replies 0 id)" \
+  "a reply recorded after the reply directory was lost is still after the client cursor"
+pass "the reply cursor never goes backwards when the reply directory is lost"
+
 # A reply without a valid sequence is malformed: it gets no invented position
 # and receipts say so instead of silently ordering it.
 home=$(make_home malformed-reply)

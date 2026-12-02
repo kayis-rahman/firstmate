@@ -42,7 +42,6 @@ type State struct {
 	Scope       Scope             `json:"scope"`
 	Cursor      string            `json:"cursor"`
 	Messages    map[string]*InMsg `json:"messages"`
-	ReplyCursor string            `json:"reply_cursor"`
 	SentReplies map[string]bool   `json:"sent_replies"`
 	Events      map[string]*Event `json:"events"`
 	LastOwnerAt time.Time         `json:"last_owner_at"`

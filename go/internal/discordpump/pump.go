@@ -66,10 +66,12 @@ func ipc(dir string, elem ...string) string {
 func LogPath(dir string) string { return ipc(dir, "pump.log") }
 
 var digits = regexp.MustCompile(`^[0-9]+$`)
-var requestID = regexp.MustCompile(`^discord-[0-9]+$`)
+
+// A Discord message id, or the relay's notice about a note whose reply is unsent.
+var requestID = regexp.MustCompile(`^discord-([0-9]+|unsent-[0-9]+-[A-Za-z0-9]+)$`)
 
 // allowed limits the pump to the calls the Discord loops make: capturing one
-// Discord message and reading receipts. Nothing else crosses into the home.
+// Discord message (or reporting an unsent reply) and reading receipts. Nothing else crosses into the home.
 func allowed(a []string) bool {
 	if len(a) == 6 && a[0] == "note" {
 		return a[1] == "--request-id" && requestID.MatchString(a[2]) && a[3] == "--json" && a[4] == "--" && a[5] == "-"

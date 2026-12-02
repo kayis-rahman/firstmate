@@ -78,6 +78,13 @@ type Relay struct {
 	Logf              func(format string, args ...any)
 	DigestEvery       time.Duration // 0 means defaultDigest
 	baselineHoldUntil time.Time
+	unsent            map[string]*unsent
+}
+
+// unsent tracks one reply Discord keeps refusing.
+type unsent struct {
+	since    time.Time
+	reported bool
 }
 
 func (r *Relay) logf(f string, a ...any) {
@@ -89,6 +96,7 @@ func (r *Relay) logf(f string, a ...any) {
 const (
 	presenceWindow = 2 * time.Minute
 	defaultDigest  = 10 * time.Minute
+	unsentAfter    = 5 * time.Minute
 	// digestKeep is how long a sent routine event still deduplicates a replay.
 	digestKeep = 24 * time.Hour
 )
@@ -266,50 +274,61 @@ func (r *Relay) markHandled() error {
 func (r *Relay) pollReplies() error {
 	s := &r.St.S
 	byNote := map[string]string{}
-	unmapped := false
 	for id, m := range s.Messages {
-		if m.NoteID == "" {
-			unmapped = true
-		} else {
+		if m.NoteID != "" {
 			byNote[m.NoteID] = id
 		}
 	}
-	reps, err := r.Box.Replies(s.ReplyCursor)
+	// Every reply is read each pass and SentReplies alone decides what is new:
+	// a saved cursor would skip every answer once the numbering restarted.
+	reps, err := r.Box.Replies()
 	if err != nil {
 		return err
 	}
 	sort.Slice(reps, func(i, j int) bool { return reps[i].Cursor < reps[j].Cursor })
 	var errs []error
-	blocked := false
 	for _, rep := range reps {
 		origin, mapped := byNote[rep.NoteID]
-		changed := false
-		if !s.SentReplies[rep.NoteID] {
-			if !mapped && unmapped {
-				blocked = true
-				continue
-			}
-			if mapped {
-				if _, err := r.Chat.Post(rep.Body, origin, false, rep.NoteID); err != nil {
-					errs = append(errs, fmt.Errorf("reply %s: %w", rep.NoteID, err))
-					blocked = true
-					continue
-				}
-				s.SentReplies[rep.NoteID] = true
-				changed = true
-			}
+		if !mapped || s.SentReplies[rep.NoteID] {
+			continue
 		}
-		if !blocked {
-			s.ReplyCursor = rep.Cursor
-			changed = true
+		if _, err := r.Chat.Post(rep.Body, origin, false, rep.NoteID); err != nil {
+			errs = append(errs, fmt.Errorf("reply %s: %w", rep.NoteID, err), r.reportUnsent(rep.NoteID, err))
+			continue
 		}
-		if changed {
-			if err := r.St.Save(); err != nil {
-				return errors.Join(errors.Join(errs...), err)
-			}
+		delete(r.unsent, rep.NoteID)
+		s.SentReplies[rep.NoteID] = true
+		if err := r.St.Save(); err != nil {
+			return errors.Join(errors.Join(errs...), err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// reportUnsent tells firstmate, once and through its own inbox rather than
+// Discord, about a reply that has kept failing for unsentAfter. The request id
+// makes a restart replay the same note instead of adding another.
+func (r *Relay) reportUnsent(noteID string, cause error) error {
+	now := r.Now()
+	u := r.unsent[noteID]
+	if u == nil {
+		if r.unsent == nil {
+			r.unsent = map[string]*unsent{}
+		}
+		r.unsent[noteID] = &unsent{since: now}
+		return nil
+	}
+	if u.reported || now.Sub(u.since) < unsentAfter {
+		return nil
+	}
+	_, announced, err := r.Box.Note("discord-unsent-"+noteID, fmt.Sprintf(
+		"Automatic notice from the Discord relay, not a captain message: the reply to note %s has not reached Discord for %s and is still being retried. Last error: %s",
+		noteID, unsentAfter, Redact(cause.Error())))
+	if err != nil {
+		return fmt.Errorf("report unsent reply %s: %w", noteID, err)
+	}
+	u.reported = announced
+	return nil
 }
 
 func (r *Relay) ingestEvents() error {

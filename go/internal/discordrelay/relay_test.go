@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -182,16 +183,10 @@ func (b *fakeInbox) Handled() (map[string]bool, error) {
 	return m, nil
 }
 
-func (b *fakeInbox) Replies(after string) ([]Reply, error) {
+func (b *fakeInbox) Replies() ([]Reply, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var out []Reply
-	for _, r := range b.replies {
-		if r.Cursor > after {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return slices.Clone(b.replies), nil
 }
 
 type rig struct {
@@ -973,16 +968,59 @@ func TestBlockedReplyDoesNotBlockMappedAnswer(t *testing.T) {
 			g.tick()
 			g.open()
 			g.tick()
-			if ps := g.f.postsSnapshot(); len(ps) != n+1 || ps[n].ReplyTo != "5002" || g.r.St.S.ReplyCursor != "" {
-				t.Fatalf("expected only the independent reply with the cursor pinned: %+v", ps)
+			if ps := g.f.postsSnapshot(); len(ps) != n+1 || ps[n].ReplyTo != "5002" {
+				t.Fatalf("expected only the independent reply: %+v", ps)
 			}
 			g.box.failing = false
 			g.f.missingParent = ""
 			g.tick()
-			if ps := g.f.postsSnapshot(); len(ps) != n+2 || ps[n+1].ReplyTo != "5003" || g.r.St.S.ReplyCursor != "2" {
-				t.Fatalf("expected recovered reply and cursor progress without duplication: %+v", ps)
+			if ps := g.f.postsSnapshot(); len(ps) != n+2 || ps[n+1].ReplyTo != "5003" {
+				t.Fatalf("expected the recovered reply without duplication: %+v", ps)
 			}
 		})
+	}
+}
+
+func TestReplyAfterNumberingRestartIsSent(t *testing.T) {
+	g := newRig(t)
+	g.baseline()
+	g.f.say("5001", owner, "first", g.now)
+	g.f.say("5002", owner, "second", g.now)
+	g.tick()
+	g.box.replies = []Reply{{"note-discord-5001", "one", "000000000095"}}
+	g.tick()
+	n := len(g.f.postsSnapshot())
+	g.box.replies = append(g.box.replies, Reply{"note-discord-5002", "two", "000000000001"})
+	g.tick()
+	g.tick()
+	if ps := g.f.postsSnapshot(); len(ps) != n+1 || ps[n].ReplyTo != "5002" {
+		t.Fatalf("want the lower-numbered reply sent once: %+v", ps)
+	}
+}
+
+func TestUnsentReplyIsReportedToTheInboxOnce(t *testing.T) {
+	g := newRig(t)
+	g.baseline()
+	g.f.say("5001", owner, "question", g.now)
+	g.tick()
+	g.f.missingParent = "5001"
+	g.box.replies = []Reply{{"note-discord-5001", "answer", "000000000001"}}
+	const id = "discord-unsent-note-discord-5001"
+	g.tick()
+	g.now = g.now.Add(unsentAfter - time.Second)
+	g.tick()
+	if _, early := g.box.notes[id]; early {
+		t.Fatal("reported before the reply had failed for unsentAfter")
+	}
+	g.now = g.now.Add(time.Second)
+	g.tick()
+	if !strings.Contains(g.box.notes[id], "note-discord-5001") {
+		t.Fatalf("want an inbox notice naming the note: %v", g.box.notes)
+	}
+	delete(g.box.notes, id)
+	g.tick()
+	if _, again := g.box.notes[id]; again {
+		t.Fatal("reported twice")
 	}
 }
 
@@ -1013,7 +1051,7 @@ esac
 	if h, err := e.Handled(); err != nil || !h["n-1"] {
 		t.Fatalf("handled: %v %v", h, err)
 	}
-	rs, err := e.Replies("")
+	rs, err := e.Replies()
 	if err != nil || len(rs) != 1 || rs[0].Body != "hi" {
 		t.Fatalf("replies: %v %v", rs, err)
 	}

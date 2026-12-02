@@ -14,6 +14,7 @@ import (
 func TestOnlyTheLoopsInboxCallsCross(t *testing.T) {
 	for _, ok := range []string{
 		"note --request-id discord-12 --json -- -",
+		"note --request-id discord-unsent-1700000000-aB3xY9 --json -- -",
 		"receipts",
 		"receipts --all-handled",
 		"receipts --all-replies --after 000000000004",
@@ -28,6 +29,7 @@ func TestOnlyTheLoopsInboxCallsCross(t *testing.T) {
 		"drain --ack 1",
 		"reply 1 text",
 		"note --request-id other-12 --json -- -",
+		"note --request-id discord-unsent-../x --json -- -",
 		"note --request-id discord-12 --json -- text",
 		"receipts --after",
 		"receipts --after ../x",

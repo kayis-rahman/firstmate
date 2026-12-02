@@ -25,7 +25,8 @@ type Inbox interface {
 	// Note enqueues idempotently by request id; announced=false means the note
 	// is saved but its wake is not yet announced, so the caller must retry.
 	Note(reqID, text string) (noteID string, announced bool, err error)
-	Replies(after string) ([]Reply, error)
+	// Replies returns every recorded reply.
+	Replies() ([]Reply, error)
 	// Handled reports note IDs firstmate has acknowledged.
 	Handled() (map[string]bool, error)
 }
@@ -90,12 +91,8 @@ func (e ExecInbox) Note(reqID, text string) (string, bool, error) {
 }
 
 // Replies implements Inbox.
-func (e ExecInbox) Replies(after string) ([]Reply, error) {
-	args := []string{"receipts", "--all-replies"}
-	if after != "" {
-		args = append(args, "--after", after)
-	}
-	out, code, err := e.Run("", args...)
+func (e ExecInbox) Replies() ([]Reply, error) {
+	out, code, err := e.Run("", "receipts", "--all-replies")
 	if err != nil {
 		return nil, fmt.Errorf("fm-inbox receipts failed: %w", err)
 	}

@@ -572,8 +572,12 @@ cmd_announce() {
 # sequence is already readable: the cursor stays a strict total order.
 # The claim is above both the counter and every recorded reply, and the counter
 # is replaced by rename, so a torn or lost counter can never move it backwards.
+# It is also never below the current epoch second times 100, so losing the whole
+# reply directory cannot restart the numbering under a cursor a client already
+# saved, once the clock has moved to a later second. The factor leaves room for
+# bursts of replies and still fits the 12-digit cursor.
 next_reply_seq() {
-  local seq_file="$REPLIES/.seq" seq recorded tmp
+  local seq_file="$REPLIES/.seq" seq recorded tmp now
   seq=$(cat "$seq_file" 2>/dev/null || printf '0')
   case "$seq" in
     ''|*[!0-9]*) seq=0 ;;
@@ -588,6 +592,9 @@ next_reply_seq() {
   esac
   [ "$recorded" -le "$seq" ] || seq=$recorded
   seq=$((seq + 1))
+  now=$(date +%s) || return 1
+  now=$((now * 100))
+  [ "$now" -le "$seq" ] || seq=$now
   tmp=$(mktemp "$REPLIES/.seq-XXXXXX") || return 1
   if ! printf '%s\n' "$seq" >"$tmp" || ! mv "$tmp" "$seq_file"; then
     rm -f "$tmp"

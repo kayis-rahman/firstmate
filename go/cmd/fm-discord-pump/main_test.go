@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,6 +25,7 @@ type fakeChat struct {
 	msgs      []discordrelay.Message
 	reactions []string
 	replies   []string
+	refuse    string // a parent id whose answers Discord rejects
 }
 
 func (f *fakeChat) Fetch(after string, _ int) (out []discordrelay.Message, err error) {
@@ -36,6 +38,9 @@ func (f *fakeChat) Fetch(after string, _ int) (out []discordrelay.Message, err e
 }
 
 func (f *fakeChat) Post(content, replyTo string, _ bool, _ string) (string, error) {
+	if f.refuse != "" && replyTo == f.refuse {
+		return "", errors.New("unknown message")
+	}
 	f.replies = append(f.replies, replyTo+" "+content)
 	return "9000000000000000001", nil
 }
@@ -245,6 +250,54 @@ func TestRelayReachesTheInboxThroughADetachedPump(t *testing.T) {
 			"emit", "-kind", "blocker", "-id", "sandboxed", "queued from the private home")
 	} else {
 		t.Log("sandbox-exec unavailable; protected-folder denial not exercised")
+	}
+
+	// The reply records are lost and the numbering starts over: the next
+	// answer must still reach the captain.
+	if err := os.RemoveAll(filepath.Join(home, "state", "inbox", ".replies")); err != nil {
+		t.Fatal(err)
+	}
+	const later = "4000000000000000004"
+	chat.msgs = append(chat.msgs, discordrelay.Message{ID: later, ChannelID: channel, AuthorID: owner, Content: "again", At: time.Now()})
+	if err := relay.Tick(); err != nil {
+		t.Fatal(err)
+	}
+	laterNote, _, err := relay.Box.Note("discord-"+later, "again")
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(t, homeEnv, inbox, "reply", laterNote, "still here")
+	if err := relay.Tick(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(chat.replies, ","); !strings.Contains(got, later+" still here") || strings.Count(got, msg+" aye") != 1 {
+		t.Fatalf("replies after the numbering restarted: %q", got)
+	}
+
+	// A reply Discord keeps refusing reaches firstmate's inbox through the pump.
+	const refused = "4000000000000000005"
+	chat.msgs = append(chat.msgs, discordrelay.Message{ID: refused, ChannelID: channel, AuthorID: owner, Content: "and?", At: time.Now()})
+	if err := relay.Tick(); err != nil {
+		t.Fatal(err)
+	}
+	refusedNote, _, err := relay.Box.Note("discord-"+refused, "and?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(t, homeEnv, inbox, "reply", refusedNote, "never lands")
+	chat.refuse = refused
+	before := len(notes())
+	_ = relay.Tick()
+	relay.Now = func() time.Time { return time.Now().Add(time.Hour) }
+	if err := relay.Tick(); err == nil || strings.Contains(err.Error(), "report unsent") {
+		t.Fatalf("tick with a refused reply: %v", err)
+	}
+	if n := notes(); len(n) != before+1 {
+		t.Fatalf("want one inbox notice for the unsent reply, got %d new", len(n)-before)
+	}
+	relay.Now, chat.refuse = time.Now, ""
+	if err := relay.Tick(); err != nil {
+		t.Fatal(err)
 	}
 
 	// A dead pump is replaced by the next check.
