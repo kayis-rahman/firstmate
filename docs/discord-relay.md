@@ -29,7 +29,7 @@ On first start the relay baselines at the newest message without replaying histo
 
 See [Go Discord relay configuration](configuration.md#go-discord-relay) for the schema, operational home, and bot token.
 
-Shadow testing requires **both** a separate channel and a separate bot token from the live bridge. The relay channel must be captain-only and private in both shadow and live environments; the sender check does not restrict who can read posts.
+Shadow testing uses a separate channel and bot token from the live bridge unless the captain allows the live ones; a second relay on the live channel then also captures the captain's messages into its own inbox, so give it a throwaway inbox home and its own `state_dir`. The relay channel must be captain-only and private in both shadow and live environments; the sender check does not restrict who can read posts.
 `state_dir` holds `state.json` (mode 0600, atomically replaced), `relay.lock` and `events/`. The lock prevents a second relay using the same state directory, not another reader of the channel. The relay binds the state to its channel, owner, and inbox home and refuses mismatches.
 Relay state and the event spool can contain captain messages and alert text, so keep the directory private.
 
@@ -116,7 +116,7 @@ Stop the relay before changing the bot’s channel permissions. Losing **Read Me
 
 Shadow test (needs the captain's word; nothing here is done by the build):
 
-1. Use a separate captain-only test channel and bot token. Before baselining a guild text channel, enable **Message Content Intent** for the bot in the Discord Developer Portal (and obtain approval if Discord requires it). Before baselining, grant the bot **View Channel**, **Read Message History**, **Send Messages**, and **Add Reactions** in the shadow channel. Export the shadow token as `FM_DISCORD_RELAY_TOKEN` and set `FM_HOME` to an existing throwaway inbox home, not the live home. Write a config with `enabled: true`, the shadow channel and a fresh shadow `state_dir`. Before running the inbox commands manually, unset the overrides listed in the [configuration reference](configuration.md#go-discord-relay) so they use the same home paths as the relay.
+1. Use a separate captain-only test channel and bot token, or the live ones with the captain's word. Before baselining a guild text channel, enable **Message Content Intent** for the bot in the Discord Developer Portal (and obtain approval if Discord requires it). Before baselining, grant the bot **View Channel**, **Read Message History**, **Send Messages**, and **Add Reactions** in the shadow channel. Export the shadow token as `FM_DISCORD_RELAY_TOKEN` and set `FM_HOME` to an existing throwaway inbox home, not the live home. Write a config with `enabled: true`, the shadow channel and a fresh shadow `state_dir`. Before running the inbox commands manually, unset the overrides listed in the [configuration reference](configuration.md#go-discord-relay) so they use the same home paths as the relay.
 2. Start `bin/go-pilot/discord-relay run` under supervision.
    After the initial baseline is saved, send an ordinary captain message that does not mention the bot.
    On a subsequent poll, confirm it gets 👀 and appears in `bin/fm-inbox.sh list` with the same `FM_HOME`, or in `bin/fm-inbox.sh receipts --all-handled` if already handled.
