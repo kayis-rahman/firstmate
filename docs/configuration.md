@@ -595,7 +595,9 @@ Bootstrap reports a code-root `data/backlog.md` or `data/done-archive.md` that i
   "enabled": false,
   "channel_id": "<channel snowflake>",
   "owner_id": "<captain's Discord user snowflake>",
-  "state_dir": "/absolute/path/for/relay/state"
+  "state_dir": "/absolute/path/for/relay/state",
+  "status_events": false,
+  "digest_minutes": 10
 }
 ```
 
@@ -605,6 +607,8 @@ The relay polls every five seconds.
 - `enabled`: defaults to false; both `run` and `emit` refuse to operate unless true.
 - `channel_id` and `owner_id`: required Discord snowflakes for the private channel and its captain.
 - `state_dir`: required absolute path to the relay state and event spool. Keep shadow and live directories separate.
+- `status_events`: optional, defaults to false; feeds the relay from the home's [status records](discord-relay.md#firstmate-status-events). The pump reads it on every pass, so no restart is needed for it.
+- `digest_minutes`: optional, 1 to 1440, defaults to 10 (also when 0); how long routine events collect before one quiet message. A running relay reads it at its next restart.
 
 `FM_HOME` must name an existing operational home for both configuration and inbox data; when unset, the code root is used.
 The inbox wrapper is `bin/fm-inbox.sh` under the code root, inferred from the built executable’s location.

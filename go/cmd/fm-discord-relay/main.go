@@ -54,7 +54,7 @@ func main() {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	var event discordrelay.EventIn
 	if cmd == "emit" {
-		fs.StringVar(&event.Kind, "kind", "", "decision|review-ready|login|blocker")
+		fs.StringVar(&event.Kind, "kind", "", "decision|review-ready|login|blocker|routine")
 		fs.StringVar(&event.ID, "id", "", "required occurrence id")
 	}
 	_ = fs.Parse(os.Args[2:])
@@ -101,12 +101,18 @@ func main() {
 		St:   st,
 		Now:  time.Now,
 		Logf: log.Printf,
+
+		DigestEvery: time.Duration(cfg.DigestMinutes) * time.Minute,
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for {
+		// A no-op for a private home, where the pump feeds instead.
+		if err := discordrelay.Feed(home, home); err != nil {
+			log.Printf("status events: %v", err)
+		}
 		if err := r.Tick(); err != nil {
 			log.Printf("tick: %v", err)
 		}

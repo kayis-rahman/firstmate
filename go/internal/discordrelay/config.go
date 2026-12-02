@@ -20,6 +20,10 @@ type Config struct {
 	ChannelID string `json:"channel_id"`
 	OwnerID   string `json:"owner_id"`
 	StateDir  string `json:"state_dir"`
+	// StatusEvents feeds firstmate's status records to the relay (see Feed).
+	StatusEvents bool `json:"status_events,omitempty"`
+	// DigestMinutes is how long routine events collect; 0 means 10.
+	DigestMinutes int `json:"digest_minutes,omitempty"`
 }
 
 func validSnowflake(id string) bool {
@@ -41,6 +45,7 @@ func LoadConfig(path string) (Config, error) {
 	fields := map[string]any{
 		"enabled": &c.Enabled, "channel_id": &c.ChannelID,
 		"owner_id": &c.OwnerID, "state_dir": &c.StateDir,
+		"status_events": &c.StatusEvents, "digest_minutes": &c.DigestMinutes,
 	}
 	for dec.More() {
 		key, err := dec.Token()
@@ -83,6 +88,9 @@ func (c *Config) Validate() error {
 	}
 	if !filepath.IsAbs(c.StateDir) {
 		return errors.New("state_dir must be an absolute path")
+	}
+	if c.DigestMinutes < 0 || c.DigestMinutes > 24*60 {
+		return errors.New("digest_minutes must be between 1 and 1440, or 0 for the default")
 	}
 	return nil
 }

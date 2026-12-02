@@ -29,8 +29,12 @@ const (
 	staleAge  = time.Minute
 )
 
-// syncEvery is how often a pump refreshes Dir and looks for its own new build.
-var syncEvery = 30 * time.Second
+// syncEvery is how often a pump refreshes Dir and looks for its own new build;
+// feedEvery is how often it passes new status records to the relay.
+var (
+	syncEvery = 30 * time.Second
+	feedEvery = 5 * time.Second
+)
 
 // ErrReplaced means the pump's own executable changed and it should re-exec.
 var ErrReplaced = errors.New("pump executable replaced")
@@ -271,8 +275,13 @@ func Serve(ctx context.Context, p Paths, exe string, logw io.Writer) error {
 		return err
 	}
 	defer held.Close()
-	var synced time.Time
-	var lastSyncErr string
+	var synced, fed time.Time
+	var lastSyncErr, lastFeedErr string
+	// The relay binds its state to its own resolved home, which is Dir.
+	inboxHome, err := filepath.EvalSymlinks(p.Dir)
+	if err != nil {
+		return err
+	}
 	for {
 		if time.Since(synced) >= syncEvery {
 			if !synced.IsZero() && discordrelay.Replaced(exe, started) {
@@ -291,6 +300,17 @@ func Serve(ctx context.Context, p Paths, exe string, logw io.Writer) error {
 		}
 		if err := answerPending(p, logw); err != nil {
 			return err
+		}
+		if time.Since(fed) >= feedEvery {
+			fed = time.Now()
+			msg := ""
+			if err := discordrelay.Feed(p.Home, inboxHome); err != nil {
+				msg = err.Error()
+			}
+			if msg != "" && msg != lastFeedErr {
+				fmt.Fprintf(logw, "pump: status events: %s\n", msg)
+			}
+			lastFeedErr = msg
 		}
 		select {
 		case <-ctx.Done():

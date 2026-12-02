@@ -28,6 +28,7 @@ type Event struct {
 	MsgID    string    `json:"msg_id,omitempty"`
 	Answered bool      `json:"answered"`
 	Reminded bool      `json:"reminded"`
+	Ref      string    `json:"ref,omitempty"` // "task/key" of the status record
 }
 
 type Scope struct {
@@ -45,6 +46,7 @@ type State struct {
 	SentReplies map[string]bool   `json:"sent_replies"`
 	Events      map[string]*Event `json:"events"`
 	LastOwnerAt time.Time         `json:"last_owner_at"`
+	DigestSince time.Time         `json:"digest_since"` // oldest unsent routine batch
 }
 
 // Store persists State and holds an exclusive process lock.

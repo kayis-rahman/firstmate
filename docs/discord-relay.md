@@ -1,7 +1,7 @@
 # Discord relay (Go, off by default)
 
 `fm-discord-relay` is a deterministic Discord relay for one captain and one channel.
-It makes no language-model calls: it authorizes the sender, captures messages into [`bin/fm-inbox.sh`](../bin/fm-inbox.sh), adds seen and acknowledged reactions, posts threaded answers and alerts when firstmate needs the captain.
+It makes no language-model calls: it authorizes the sender, captures messages into [`bin/fm-inbox.sh`](../bin/fm-inbox.sh), adds seen and acknowledged reactions, posts threaded answers, alerts when firstmate needs the captain and collects routine fleet events into a quiet digest.
 It is a separate private tool beside the current bridge in [discord-voice-relay.md](discord-voice-relay.md); building it changes nothing about that bridge.
 Nothing in this repository installs a LaunchAgent for it or starts it automatically.
 [Background service with a private home](#background-service-with-a-private-home) covers running it under launchd when the firstmate home is in a protected folder.
@@ -18,8 +18,9 @@ Buttons and select menus, and replacing the front-desk mate, are follow-ups.
 | Seen | The relay adds a 👀 reaction after it saves the capture, even if inbox enqueue or wake fails. |
 | Acknowledged | The relay adds a ✅ reaction only after `fm-inbox.sh receipts --all-handled` reports the note handled. Both reactions are idempotent and recorded in `state.json` only after Discord accepts them. |
 | Answers | Reads `fm-inbox.sh receipts --all-replies --after <cursor>` and posts native threaded replies. A stable nonce deduplicates retries within Discord’s short nonce window; a later retry after an ambiguous send can duplicate the reply. If the parent is missing, that answer stays queued and the error is logged; other mapped answers can still post. No standalone answer is posted. |
-| Urgent alerts | The only accepted event kinds are `decision`, `review-ready`, `login`, and `blocker`. They are posted immediately and can push with the notification setup below. They post silently if the most recent observed captain message was within the last two minutes. On first start, alerts wait for the baseline to be saved. With a saved cursor, an incomplete inbound pass does not delay an alert; it can still push if recent owner activity has not been observed. |
+| Urgent alerts | Event kinds `decision`, `review-ready`, `login`, and `blocker` are urgent. They are posted immediately and can push with the notification setup below. They post silently if the most recent observed captain message was within the last two minutes. On first start, alerts wait for the baseline to be saved. With a saved cursor, an incomplete inbound pass does not delay an alert; it can still push if recent owner activity has not been observed. |
 | Reminder | An alert without a later captain text reply referencing that alert gets a threaded “Still waiting on you” reminder after one minute. Other owner chat only counts as presence. Recent owner activity or an incomplete inbound pass holds the reminder without canceling it. Rejected sends remain eligible; the relay records completion only after Discord accepts the reminder. |
+| Digest | Events of kind `routine` are never pushed one by one. Once the oldest unsent one is `digest_minutes` old (default 10), one silent message lists them, one line per task with its latest update and a count of earlier ones. Nothing is sent when nothing is waiting. Updates that do not fit in one message wait for the next. |
 | Secrets | All posts have mentions disabled, a fixed length cap, and best-effort credential redaction. Do not send sensitive text or rely on the filter to make it safe. |
 
 On first start the relay baselines at the newest message without replaying history. Recent owner messages seen on the first page, including messages without text, count as presence but are not replayed into the inbox. A full baseline page may hide recent activity, so reminders wait two minutes after the baseline is saved and require a successful inbound pass. This in-memory hold does not delay alerts. A restart within about two minutes of a first start with a full baseline page loses the hold and may allow one early reminder.
@@ -69,6 +70,7 @@ The pump runs from the captain's session, which can reach the home; the backgrou
   Their output and exit code are the real wrapper's, so capture, deduplication and replies behave as with a direct call.
   Requests and answers are private files under `D/pump/`, and `D` is mode 0700.
   The stand-in is a single shell `exec` of the installed binary because the voice bridge runs that path with `bash`.
+- **Status events:** the pump also reads the home's status records for the relay (see [Firstmate status events](#firstmate-status-events)), so they wait while it is down.
 - **Pump down:** calls fail at once, including after a reboot until the check first runs.
   The relay keeps polling Discord, adds 👀, holds captures in `state.json` and retries them in order; replies and ✅ marks wait.
 - **Check scripts:** the watcher runs only `state/<id>.check.sh` files with `bash`, so register two files that each hold one line: `exec H/bin/go-pilot/discord-pump start -home H -dir D 2>&1` and `exec H/bin/go-pilot/discord-pump live -dir D 2>&1`.
@@ -79,13 +81,32 @@ The pump runs from the captain's session, which can reach the home; the backgrou
 The pump relies on a process started from the captain's session keeping that session's folder access after it detaches.
 Confirm that on the target machine before relying on it, by closing the terminal that ran `start` and running `D/bin/fm-inbox.sh receipts` again from another.
 
+## Firstmate status events
+
+With `status_events: true` in the [configuration](configuration.md#go-discord-relay), the relay is fed from the durable status records, `state/<task>.status` in the firstmate home, so nothing depends on a hook firing.
+
+| Status line | Relay event |
+| --- | --- |
+| `needs-decision` | `decision`, or `login` when it asks for a login or credential |
+| `blocked` | `blocker`, or `login` when it asks for a login or credential |
+| `done` naming a pull or merge request URL | `review-ready` |
+| any other status line | `routine`, for the digest |
+| `resolved` | also `routine`; it cancels the reminder of that task's alert with the same key, and drops the alert if it was not sent yet |
+
+The `login` choice is a keyword match on the line's text.
+Text is redacted before it is shortened and queued, but the filter only knows common credential shapes.
+Reading the home is done by whichever process can reach it: the [pump](#background-service-with-a-private-home) every five seconds for a private home, otherwise `run` itself.
+The position in each file is kept in `producer.json` in `state_dir` and moves only after the events are queued, so lines written while either process was stopped are sent when it returns.
+The first enabled pass records where each file ends and sends no history, and so does the first pass after turning `status_events` off and on again.
+A status file removed before it is read, such as by task cleanup while the pump is down, is not recovered.
+
 ## Event hooks
 
-Use `emit` to queue events. The private, scope-checked `events/` directory is the producer trust boundary; grant write access only to trusted producers. First start the relay to bind the state directory; `emit` refuses an unbound directory or a mismatch in channel, owner, or inbox home. Once bound, `emit` can queue events whether or not the reader is running. Spool filenames are the lowercase hex encoding of the exact occurrence ID followed by `.json`.
+Use `emit` to queue events by hand. The private, scope-checked `events/` directory is the producer trust boundary; grant write access only to trusted producers. First start the relay to bind the state directory; `emit` refuses an unbound directory or a mismatch in channel, owner, or inbox home. Once bound, `emit` can queue events whether or not the reader is running. Spool filenames are the lowercase hex encoding of the exact occurrence ID followed by `.json`.
 The relay stores events durably before delivery and deduplicates by occurrence ID.
 Use an explicit occurrence ID, reusing it only when retrying the same occurrence.
-Alerts and reminders are delivered at least once: a crash after Discord accepts the post but before local state is saved can duplicate it. If the relay crashes before saving an alert’s Discord ID, a reply to that visible copy is still captured, but may not match the retried alert, so a reminder may follow.
-This release is shadow-only. Connecting the live Firstmate status producer is a separate cutover step that requires captain approval; `emit` is not wired into that producer.
+Alerts, reminders and digests are delivered at least once: a crash after Discord accepts the post but before local state is saved can duplicate it. If the relay crashes before saving an alert’s Discord ID, a reply to that visible copy is still captured, but may not match the retried alert, so a reminder may follow.
+`status_events` is off unless set, and enabling it in a live home needs the captain's word.
 
 ## Shadow test, cutover and rollback
 

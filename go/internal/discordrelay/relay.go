@@ -21,6 +21,9 @@ type EventIn struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
 	Text string `json:"text"`
+	Ref  string `json:"ref,omitempty"`
+	// Resolves cancels the reminder of earlier alerts carrying this Ref.
+	Resolves string `json:"resolves,omitempty"`
 }
 
 type queuedEvent struct {
@@ -36,8 +39,8 @@ func (e EventIn) validate() error {
 	if !idRe.MatchString(e.ID) {
 		return errors.New("event id must match " + idRe.String())
 	}
-	if !alertKinds[e.Kind] {
-		return fmt.Errorf("unknown alert kind %q", e.Kind)
+	if !alertKinds[e.Kind] && e.Kind != "routine" {
+		return fmt.Errorf("unknown event kind %q", e.Kind)
 	}
 	if strings.TrimSpace(e.Text) == "" {
 		return errors.New("event text is empty")
@@ -73,6 +76,7 @@ type Relay struct {
 	St                *Store
 	Now               func() time.Time
 	Logf              func(format string, args ...any)
+	DigestEvery       time.Duration // 0 means defaultDigest
 	baselineHoldUntil time.Time
 }
 
@@ -82,7 +86,12 @@ func (r *Relay) logf(f string, a ...any) {
 	}
 }
 
-const presenceWindow = 2 * time.Minute
+const (
+	presenceWindow = 2 * time.Minute
+	defaultDigest  = 10 * time.Minute
+	// digestKeep is how long a sent routine event still deduplicates a replay.
+	digestKeep = 24 * time.Hour
+)
 
 func (r *Relay) active(now time.Time) bool {
 	return !r.St.S.LastOwnerAt.IsZero() && now.Sub(r.St.S.LastOwnerAt) < presenceWindow
@@ -101,7 +110,7 @@ func (r *Relay) Tick() error {
 	caughtUp, inboundErr := r.pollInbound()
 	err := errors.Join(inboundErr, r.markSeen(), r.enqueue(), r.markHandled(), r.pollReplies(), r.ingestEvents())
 	if r.St.S.Cursor != "" {
-		err = errors.Join(err, r.dispatchEvents())
+		err = errors.Join(err, r.dispatchEvents(), r.digest())
 	}
 	if caughtUp {
 		err = errors.Join(err, r.remind())
@@ -327,7 +336,10 @@ func (r *Relay) ingestEvents() error {
 			continue
 		}
 		if _, dup := r.St.S.Events[e.ID]; !dup {
-			r.St.S.Events[e.ID] = &Event{Kind: e.Kind, Text: e.Text}
+			r.St.S.Events[e.ID] = &Event{Kind: e.Kind, Text: e.Text, Ref: e.Ref}
+			if e.Resolves != "" {
+				r.close(e.Resolves) // saved together with the event, so applied once
+			}
 			if err := r.St.Save(); err != nil {
 				return err
 			}
@@ -335,6 +347,17 @@ func (r *Relay) ingestEvents() error {
 		_ = os.Remove(f) // only after the event is durable in state
 	}
 	return nil
+}
+
+// close settles every alert for ref: one not yet sent is dropped as stale, and a
+// sent one gets no reminder. The producer's ids keep a task's lines in order, so
+// an alert is read before the line that resolves it.
+func (r *Relay) close(ref string) {
+	for _, e := range r.St.S.Events {
+		if alertKinds[e.Kind] && e.Ref == ref {
+			e.Posted, e.Answered, e.Text = true, true, ""
+		}
+	}
 }
 
 func (r *Relay) dispatchEvents() error {
@@ -349,7 +372,7 @@ func (r *Relay) dispatchEvents() error {
 	var errs []error
 	for _, id := range ids {
 		e := s.Events[id]
-		msg := "🔔 " + e.Kind + " — " + e.Text
+		msg := "🔔 " + e.Kind + " - " + e.Text
 		mid, err := r.Chat.Post(msg, "", r.active(r.Now()), "")
 		if err != nil {
 			errs = append(errs, fmt.Errorf("alert %s: %w", id, err))
@@ -379,7 +402,7 @@ func (r *Relay) remind() error {
 	var errs []error
 	for _, id := range ids {
 		e := s.Events[id]
-		if _, err := r.Chat.Post("Still waiting on you: "+e.Kind+" — "+e.Text, e.MsgID, false, ""); err != nil {
+		if _, err := r.Chat.Post("Still waiting on you: "+e.Kind+" - "+e.Text, e.MsgID, false, ""); err != nil {
 			errs = append(errs, fmt.Errorf("reminder %s: %w", id, err))
 			continue
 		}
