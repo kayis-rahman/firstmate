@@ -2273,6 +2273,88 @@ SH
   pass "seeded dispatcher, adapter, production-owner, and test-local diagnostics preserve parity"
 }
 
+test_local_base_is_the_fork_point_from_the_ref_that_is_ahead() {
+  local tmp repo listed
+  tmp=$(fm_test_tmproot fm-lint-local-base)
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin"
+  cp "$LINT" "$repo/bin/fm-lint.sh"
+  printf '#!/usr/bin/env bash\n' > "$repo/bin/own.sh"
+  printf '#!/usr/bin/env bash\n' > "$repo/bin/landed.sh"
+  fm_git_identity
+  git -C "$repo" init -q -b main
+  git -C "$repo" add bin
+  git -C "$repo" commit -qm base
+  git -C "$repo" update-ref refs/remotes/origin/main HEAD
+  printf 'exit 0\n' >> "$repo/bin/landed.sh"
+  git -C "$repo" commit -qam 'local-only landing'
+  git -C "$repo" checkout -qb task
+  printf 'exit 0\n' >> "$repo/bin/own.sh"
+
+  listed=$(GITHUB_ACTIONS='' CI='' "$repo/bin/fm-lint.sh" --list-files)
+  [ "$listed" = bin/own.sh ] \
+    || fail "local main ahead of origin/main was not used as the base"$'\n'"$listed"
+  listed=$(GITHUB_ACTIONS='' CI='' "$repo/bin/fm-lint.sh" --changed --list-files)
+  [ "$listed" = "$(printf 'bin/landed.sh\nbin/own.sh')" ] \
+    || fail "--changed no longer diffs against origin/main"$'\n'"$listed"
+
+  # Stale local main behind origin/main: origin/main stays the base.
+  git -C "$repo" update-ref refs/remotes/origin/main main
+  git -C "$repo" update-ref refs/heads/main main~1
+  listed=$(GITHUB_ACTIONS='' CI='' "$repo/bin/fm-lint.sh" --list-files)
+  [ "$listed" = bin/own.sh ] \
+    || fail "a stale local main replaced origin/main as the base"$'\n'"$listed"
+  pass "fm-lint.sh diffs a local branch against whichever of main and origin/main it forked from last"
+}
+
+test_local_rss_ceiling_stops_a_root_and_retries_without_sources() {
+  local tmp fakebin fixture out rc
+  tmp=$(fm_test_tmproot fm-lint-rss-ceiling)
+  fakebin=$(fm_fakebin "$tmp")
+  fixture="$tmp/heavy.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture"
+  # Holds about 300 MiB resident, long enough for the watcher to sample it,
+  # while sources are followed (or always, when FM_TEST_ALWAYS_HEAVY=1).
+  cat > "$fakebin/shellcheck" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  printf 'ShellCheck - shell script analysis tool\nversion: 0.11.0\n'
+  exit 0
+fi
+case " $* " in
+  *" --external-sources "*) heavy=1 ;;
+  *) heavy=${FM_TEST_ALWAYS_HEAVY:-0} ;;
+esac
+[ "$heavy" = 1 ] || exit 0
+exec perl -e 'my $s = "x" x (300 * 1048576); sleep 3'
+SH
+  chmod +x "$fakebin/shellcheck"
+
+  rc=0
+  out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_REQUIRE_BOUNDS=0 \
+    FM_LINT_ROOT_RSS_KIB=102400 "$LINT" --telemetry "$tmp/pass.tsv" "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a root over the ceiling did not pass its no-source retry"$'\n'"$out"
+  assert_contains "$out" "fallback passed with cross-file codes excluded" "the fallback was not disclosed"
+  awk -F '\t' '$1 == "end" && $10 == "memory-fallback" && $12 == 0 { found=1 } END { exit !found }' \
+    "$tmp/pass.roots.tsv" || fail "the stopped root was not recorded as memory-fallback"
+
+  # The retry has nothing cheaper behind it, so it is never stopped.
+  rc=0
+  out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI='' FM_LINT_REQUIRE_BOUNDS=0 FM_TEST_ALWAYS_HEAVY=1 \
+    FM_LINT_ROOT_RSS_KIB=102400 "$LINT" "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "the ceiling stopped a no-source retry (exit $rc)"$'\n'"$out"
+  assert_contains "$out" "fallback passed" "the heavy no-source retry did not pass"
+
+  rc=0
+  out=$(PATH="$fakebin:$PATH" GITHUB_ACTIONS='' CI=true FM_LINT_REQUIRE_BOUNDS=0 \
+    FM_LINT_ROOT_RSS_KIB=102400 "$LINT" "$fixture" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || fail "CI run failed under the local-only ceiling"$'\n'"$out"
+  assert_not_contains "$out" "memory ceiling" "the local-only ceiling applied in CI"
+  pass "the local resident-memory ceiling stops a root, retries without sources, and stays off in CI"
+}
+
+test_local_base_is_the_fork_point_from_the_ref_that_is_ahead
+test_local_rss_ceiling_stops_a_root_and_retries_without_sources
 test_help_reports_the_complete_interface
 test_list_files_reports_the_shell_inventory
 test_canonical_partitions_preserve_full_lint

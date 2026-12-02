@@ -39,8 +39,11 @@
 #   - Otherwise (an ordinary local branch with a real merge-base) it lints
 #     only the canonical-set files changed since that merge-base, including
 #     uncommitted local edits, via plain local `git diff` (no network, no
-#     `gh`). That local pass drops --external-sources and excludes SC1091,
-#     SC2034, SC2153, and SC2329. A branch with zero matching changed files
+#     `gh`). That merge-base is the one against local main when it is ahead of
+#     the one against origin/main (local-only landings), else the origin/main
+#     one; --changed keeps preferring origin/main. That local pass drops
+#     --external-sources and excludes SC1091, SC2034, SC2153, and SC2329. A
+#     branch with zero matching changed files
 #     skips ShellCheck and prints a "no changed lint targets" note, then
 #     still runs the backend-purity check and validates workflows.
 # Explicit paths always bypass this file-set selection and lint exactly the
@@ -80,12 +83,21 @@
 # named error, so a required-bounds run never lints uncapped. Without
 # FM_LINT_REQUIRE_BOUNDS (a local developer lint, where hosts like macOS
 # cannot apply the address-space limit at all) each root still runs in its
-# own ShellCheck process with identical diagnostics, just unbounded.
+# own ShellCheck process with identical diagnostics, without that envelope.
+#
+# A local run (not CI, not FM_LINT_REQUIRE_BOUNDS=1) instead watches each
+# source-following ShellCheck process's memory (resident size, or on macOS the
+# physical footprint when larger, which includes compressed pages) and stops
+# one that crosses FM_LINT_ROOT_RSS_KIB (default 2097152 = 2 GiB). That counts
+# as a memory failure below. No-source processes (local changed-file mode and
+# the retry) are not stopped, because there is nothing cheaper to retry and the
+# largest roots need about 5 GiB even then. The sample is periodic, so it is a
+# ceiling with some overshoot, per process, not across concurrent runs.
 #
 # If a source-following root exits with a memory failure, it is retried once
-# without --external-sources under the same memory limit and only the time
-# left in that root's original deadline; with under a second left, the
-# memory failure stands without a retry. A clean retry passes
+# without --external-sources under the same memory limit and, when bounded,
+# only the time left in that root's original deadline; with under a
+# second left, the memory failure stands without a retry. A clean retry passes
 # with an explicit memory-fallback reason and warning; only the same
 # cross-file-dependent codes omitted in local no-source lint are excluded.
 # Other findings and failed retries still fail lint. The retry's diagnostics
@@ -245,8 +257,31 @@ fm_lint_classify_root() {  # <rc> <root-stderr-file>
   esac
 }
 
+# Poll one ShellCheck process's memory and kill it past the ceiling, leaving
+# <marker> behind. Returns when the process is gone. Resident size alone is not
+# enough on macOS: under pressure the compressor shrinks it while the process
+# keeps growing, so the larger of it and the physical footprint counts there.
+fm_lint_watch_rss() {  # <pid> <limit-kib> <marker>
+  local pid=$1 limit=$2 marker=$3 rss bytes
+  while rss=$(ps -o rss= -p "$pid" 2>/dev/null); do
+    rss=${rss//[[:space:]]/}
+    case "$rss" in ''|*[!0-9]*) return 0 ;; esac
+    if [ -x /usr/bin/footprint ]; then
+      bytes=$(/usr/bin/footprint -f bytes -p "$pid" 2>/dev/null \
+        | awk '{ for (i = 1; i < NF; i++) if ($i == "Footprint:") { printf "%.0f", $(i + 1) / 1024; exit } }')
+      [ -z "$bytes" ] || [ "$bytes" -le "$rss" ] || rss=$bytes
+    fi
+    if [ "$rss" -gt "$limit" ]; then
+      : > "$marker"
+      kill -KILL "$pid" 2>/dev/null || true
+      return 0
+    fi
+    sleep 0.2
+  done
+}
+
 # Run one ShellCheck invocation under the given deadline and the per-root
-# address-space limit, returning its exit status in FM_LINT_LAST_RC.
+# address-space limit (or, unbounded, the optional resident-memory ceiling), returning its exit status in FM_LINT_LAST_RC.
 fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds> <args...>
   local path=$1 root_out=$2 root_err=$3 rss_file=$4 seconds=$5 invocation_rc=0
   shift 5
@@ -267,10 +302,29 @@ fm_lint_exec_root() {  # <path> <stdout-file> <stderr-file> <rss-file> <seconds>
     wait "$FM_LINT_WORKER_RUN_PID" || invocation_rc=$?
     FM_LINT_WORKER_RUN_PID=
   else
+    local watcher_pid='' over="$rss_file.over"
+    rm -f "$over"
     "$FM_LINT_SHELLCHECK" "$@" -- "$path" > "$root_out" 2> "$root_err" &
     FM_LINT_WORKER_RUN_PID=$!
-    wait "$FM_LINT_WORKER_RUN_PID" || invocation_rc=$?
+    # Only a source-following attempt has a cheaper retry to fall back to.
+    if [ -n "${FM_LINT_INTERNAL_RSS_KIB:-}" ] && [[ " $* " == *" --external-sources "* ]]; then
+      fm_lint_watch_rss "$FM_LINT_WORKER_RUN_PID" "$FM_LINT_INTERNAL_RSS_KIB" "$over" > /dev/null 2>&1 &
+      watcher_pid=$!
+    fi
+    # 2>/dev/null drops bash's own "Killed" notice for a ceiling stop.
+    wait "$FM_LINT_WORKER_RUN_PID" 2>/dev/null || invocation_rc=$?
     FM_LINT_WORKER_RUN_PID=
+    if [ -n "$watcher_pid" ]; then
+      kill "$watcher_pid" 2>/dev/null || true
+      wait "$watcher_pid" 2>/dev/null || true
+    fi
+    # A root stopped at the ceiling reports like GHC heap exhaustion, so the
+    # ordinary memory classification and no-source retry apply.
+    if [ -f "$over" ] && [ "$invocation_rc" -ne 0 ]; then
+      invocation_rc=251
+      printf 'fm-lint: %s exceeded FM_LINT_ROOT_RSS_KIB=%s and was stopped\n' \
+        "$path" "$FM_LINT_INTERNAL_RSS_KIB" >> "$root_err"
+    fi
   fi
   FM_LINT_LAST_RC=$invocation_rc
 }
@@ -837,6 +891,23 @@ fm_lint_changed_base_ref() {
   return 1
 }
 
+# fm_lint_local_merge_base prints the fork point for a local (non---changed) run:
+# the merge-base against local main when it is a descendant of the one against
+# origin/main (local main is ahead through local-only landings), else the
+# origin/main one. With only one of the two refs it uses that one.
+fm_lint_local_merge_base() {
+  local origin_base local_base
+  origin_base=$(git merge-base origin/main HEAD 2>/dev/null) || origin_base=
+  local_base=$(git merge-base main HEAD 2>/dev/null) || local_base=
+  if [ -n "$local_base" ] \
+    && { [ -z "$origin_base" ] || git merge-base --is-ancestor "$origin_base" "$local_base" 2>/dev/null; }; then
+    printf '%s\n' "$local_base"
+    return 0
+  fi
+  [ -n "$origin_base" ] || return 1
+  printf '%s\n' "$origin_base"
+}
+
 # fm_lint_is_canonical_root tests membership in the canonical set (a direct
 # *.sh child of bin/, bin/backends/, or tests/) without the shell case
 # statement's non-pathname wildcard matching a path separator by accident.
@@ -986,8 +1057,12 @@ else
     want_changed=1
   fi
   if [ "$want_changed" -eq 1 ]; then
-    base_ref=$(fm_lint_changed_base_ref) || base_ref=
-    [ -z "$base_ref" ] || merge_base=$(git merge-base "$base_ref" HEAD 2>/dev/null) || merge_base=
+    if [ "$FORCE_CHANGED" -eq 1 ]; then
+      base_ref=$(fm_lint_changed_base_ref) || base_ref=
+      [ -z "$base_ref" ] || merge_base=$(git merge-base "$base_ref" HEAD 2>/dev/null) || merge_base=
+    else
+      merge_base=$(fm_lint_local_merge_base) || merge_base=
+    fi
     if [ -n "$merge_base" ]; then
       if fm_lint_definition_changed "$merge_base"; then
         printf 'fm-lint.sh: lint definition files changed; using full canonical lint\n' >&2
@@ -1137,7 +1212,11 @@ ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # above about 3 GiB resident are reduction candidates,
 # bin/fm-pending-reply-lib.sh first (its separate dedup fix is PR 5753).
 ROOT_MEMORY_KIB=${FM_LINT_ROOT_MEMORY_KIB:-12582912}
+# 2 GiB resident per local root: two workers stay near 4 GiB, so several
+# concurrent local runs fit a 32 GB laptop.
+ROOT_RSS_KIB=${FM_LINT_ROOT_RSS_KIB:-2097152}
 for bound_pair in \
+  "FM_LINT_ROOT_RSS_KIB=$ROOT_RSS_KIB" \
   "FM_LINT_ROOT_SECONDS=$ROOT_SECONDS" \
   "FM_LINT_ROOT_GRACE=$ROOT_GRACE" \
   "FM_LINT_ROOT_MEMORY_KIB=$ROOT_MEMORY_KIB"; do
@@ -1187,6 +1266,11 @@ if [ "$ROOT_COUNT" -gt 0 ] && [ "${FM_LINT_REQUIRE_BOUNDS:-0}" = 1 ]; then
     printf 'fm-lint.sh: refusing to lint uncapped under FM_LINT_REQUIRE_BOUNDS=1.\n' >&2
     exit 2
   fi
+fi
+
+# The resident-memory ceiling is local-only; CI keeps its own bounds envelope.
+if [ "$BOUND_MECH" != none ] || [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
+  ROOT_RSS_KIB=
 fi
 
 PROGRESS=0
@@ -1337,6 +1421,7 @@ fm_lint_run_worker() {  # <worker-index>
     FM_LINT_INTERNAL_EXCLUDE="$EXCLUDE_CODES"
     FM_LINT_INTERNAL_BOUNDED="$BOUND_MECH"
     FM_LINT_INTERNAL_MEMORY_KIB="$ROOT_MEMORY_KIB"
+    FM_LINT_INTERNAL_RSS_KIB="$ROOT_RSS_KIB"
     FM_LINT_INTERNAL_ROOT_SECS="$ROOT_SECONDS"
     FM_LINT_INTERNAL_GRACE="$ROOT_GRACE"
     FM_LINT_INTERNAL_ROOTS_LOG="$ROOTS_LOG"
