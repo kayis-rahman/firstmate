@@ -4082,3 +4082,35 @@ These thresholds only warn.
 To hold new spawns, set a lower floor with `min-disk-gb` and `admit-spawns disk` in [`config/lane-capacity`](#lane-capacity-configlane-capacity).
 
 Nothing sweeps automatically: files are removed only by an explicit `bin/fm-hygiene.sh sweep --yes`.
+
+### Sweep settings (config/hygiene and config/hygiene-keep)
+
+`bin/fm-hygiene.sh sweep` is a dry run that prints every item with its size and a free-space summary per mount; `--yes` performs it.
+Two optional local, gitignored files tune it; a line the helper cannot parse is an error, never a silent default.
+
+`config/hygiene` holds one `<key> <value>` line per setting (`#` comments allowed, paths absolute or `~/`):
+
+```
+runner-work-root /Volumes/Mac\ Extd/actions-runner-work
+archive-dir /Volumes/Mac\ Extd/firstmate-archive
+evidence-dir ~/.no-mistakes/evidence
+evidence-max-age-days 2
+```
+
+`runner-work-root` may repeat and names GitHub Actions runner work folders whose `.gocache` and `.gomodcache` are removed only while that runner has no `Runner.Worker` process.
+`archive-dir` is the external archive that receives one tar per finished task; an absent or unmounted archive keeps every item that needs it.
+`evidence-max-age-days` ages no-mistakes evidence folders; runs that no-mistakes does not report as completed, failed, or cancelled are never removed.
+Defaults when absent: the values above.
+
+`config/hygiene-keep` lists one path per line that the sweep never touches, including everything below it:
+
+```
+/Volumes/Mac\ Extd/PS5
+/Volumes/Mac\ Extd/AndroidDev-wool
+/Volumes/Mac\ Extd/swing-trade-research
+```
+
+Treehouse slots of every pool under the treehouse root go only through `treehouse destroy <path> --yes` without any `--include-*` flag, and only when no task record names the slot.
+Finished-task data folders (done or gone from the backlog, no `state/<id>.meta`) are packed except their top-level `.md` files into one verified tar in the archive.
+Videos are only moved inside the archive, never deleted; simulators are never touched.
+Simulator and build output folders already in the archive are offered separately and removed only with `--archive-builds --yes`.

@@ -1,29 +1,139 @@
 #!/usr/bin/env bash
+# Behavior tests for bin/fm-hygiene.sh on a fake home, treehouse pool, runner,
+# evidence store, and archive. Nothing outside the temporary directory is read
+# or removed: HOME is faked and treehouse, no-mistakes, and ps are stubs.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+tmp=$(cd "$tmp" && pwd -P)
+trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+GOCACHE=$(go env GOCACHE); GOPATH=$(go env GOPATH); export GOCACHE GOPATH
+export HOME="$tmp/user"
+unset TREEHOUSE_ROOT FM_TREEHOUSE_ROOT_OVERRIDE NM_HOME TASKS_AXI_BACKEND FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE
 
 HM="$tmp/home"
-mkdir -p "$HM/state" "$HM/data/task1" "$HM/config"
-printf 'state: done\n' > "$HM/state/task1.status"
-printf 'big\n' > "$HM/data/task1/big.png"
-dd if=/dev/zero of="$HM/data/task1/big.png" bs=1024 count=250 >/dev/null 2>&1
-mkdir -p "$HM/data/task1/selectedfoo"
-printf 'keep\n' > "$HM/data/task1/selectedfoo/x.png"
+AR="$tmp/archive"
+POOL="$HOME/.treehouse/demo-abc"
+RUNNER="$tmp/actions-runner-a"
+mkdir -p "$HM/state" "$HM/data" "$HM/config" "$tmp/stubs" "$POOL/1/demo" "$POOL/2/demo" "$POOL/3/demo" \
+  "$RUNNER/_work/repo/.gocache" "$RUNNER/_work/repo/.gomodcache/m" "$RUNNER/bin" \
+  "$HOME/.no-mistakes/evidence/OLDDONE" "$HOME/.no-mistakes/evidence/OLDLIVE" "$HOME/.no-mistakes/evidence/NEWDONE" \
+  "$HM/data/finished/shots" "$HM/data/queued" "$HM/data/live" \
+  "$AR/data-1/finished/simbuild" "$AR/data-1/queued/build"
+
+cat > "$HOME/.treehouse/demo-abc/treehouse-state.json" <<JSON
+{"worktrees":[{"name":"1","path":"$POOL/1/demo"},{"name":"2","path":"$POOL/2/demo"},{"name":"3","path":"$POOL/3/demo"}]}
+JSON
+cat > "$tmp/stubs/treehouse" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_LOG"
+case "$2" in */2/demo) tag=leased ;; *) tag=disposable ;; esac
+if [ "${3:-}" = --yes ]; then rm -rf "$2"; exit 0; fi
+[ "$tag" = disposable ] && echo "Dry run: would destroy 1 worktree in $2" || echo "Dry run: nothing disposable"
+echo "  1     [$tag]  1 B  $2"
+SH
+cat > "$tmp/stubs/no-mistakes" <<'SH'
+#!/usr/bin/env bash
+status=completed
+[ "$4" = OLDLIVE ] && status=running
+printf 'run:\n  id: "%s"\n  status: %s\n' "$4" "$status"
+SH
+cat > "$tmp/stubs/ps" <<SH
+#!/usr/bin/env bash
+[ ! -e "$tmp/worker" ] || echo "$RUNNER/bin/Runner.Worker"
+SH
+chmod +x "$tmp/stubs/"*
+export STUB_LOG="$tmp/treehouse.log" PATH="$tmp/stubs:$PATH"
+
+echo "worktree=$POOL/3/demo" > "$HM/state/live.meta"
+printf '## In flight\n- [ ] live - x\n## Queued\n- [ ] queued - x\n## Done\n- [x] finished - x\n' > "$HM/data/backlog.md"
+echo report > "$HM/data/finished/report.md"
+echo shot > "$HM/data/finished/shots/a.png"
+echo film > "$HM/data/finished/shots/a.mp4"
+echo q > "$HM/data/queued/notes.txt"
+echo l > "$HM/data/live/notes.txt"
+echo c > "$RUNNER/_work/repo/.gocache/obj"
+echo m > "$RUNNER/_work/repo/.gomodcache/m/go.mod"
+chmod 555 "$RUNNER/_work/repo/.gomodcache/m"
+for run in OLDDONE OLDLIVE NEWDONE; do echo log > "$HOME/.no-mistakes/evidence/$run/log"; done
+touch -t 202601010000 "$HOME/.no-mistakes/evidence/OLD"*/log "$HOME/.no-mistakes/evidence/OLD"*
+echo o > "$AR/data-1/finished/simbuild/o"
+echo o > "$AR/data-1/queued/build/o"
+printf 'runner-work-root %s\narchive-dir %s\n' "$RUNNER/_work" "$AR" > "$HM/config/hygiene"
 printf 'internal / 20\nexternal /Volumes/Nope 3\n' > "$HM/config/disk-thresholds"
 
-FM_HOME="$HM" FM_ROOT_OVERRIDE="$ROOT" bash "$ROOT/bin/fm-hygiene.sh" report >/tmp/hygiene-report.txt
-grep -q 'ALARM\|disk:' /tmp/hygiene-report.txt
+hygiene() { FM_HOME="$HM" bash "$ROOT/bin/fm-hygiene.sh" "$@"; }
+has() { grep -qF -- "$2" "$1" || fail "missing '$2' in: $(cat "$1")"; }
+snapshot() { find "$HOME" "$HM" "$AR" "$RUNNER" | LC_ALL=C sort; }
 
-# dry run does not delete
-FM_HOME="$HM" FM_ROOT_OVERRIDE="$ROOT" bash "$ROOT/bin/fm-hygiene.sh" sweep >/tmp/hygiene-sweep.txt
-test -f "$HM/data/task1/big.png"
+hygiene report > "$tmp/report"
+has "$tmp/report" 'disk: /Volumes/Nope unavailable'
+has "$tmp/report" "slot: 1 $POOL/1/demo status=available class=idle/unleased (candidate)"
+has "$tmp/report" "slot: 2 $POOL/2/demo status=leased class=held-live (leased)"
+has "$tmp/report" 'evidence: finished size='
 
-# yes deletes large media only
-FM_HOME="$HM" FM_ROOT_OVERRIDE="$ROOT" bash "$ROOT/bin/fm-hygiene.sh" sweep --yes >/tmp/hygiene-sweep2.txt
-test ! -f "$HM/data/task1/big.png"
-test -f "$HM/data/task1/selectedfoo/x.png"
+before=$(snapshot)
+hygiene sweep > "$tmp/dry"
+[ "$(snapshot)" = "$before" ] || fail "dry run changed files"
+! grep -q -- --yes "$STUB_LOG" || fail "dry run called treehouse with --yes"
+hygiene sweep > "$tmp/dry2"
+[ "$(sed '/^disk:/d;/^ALARM:/d' "$tmp/dry")" = "$(sed '/^disk:/d;/^ALARM:/d' "$tmp/dry2")" ] || fail "plan is not deterministic"
+has "$tmp/dry" "would remove slot demo-abc/1 $POOL/1/demo size="
+has "$tmp/dry" "skip slot demo-abc/2 $POOL/2/demo: leased"
+has "$tmp/dry" "skip slot demo-abc/3 $POOL/3/demo: held by live task"
+has "$tmp/dry" "would remove cache $RUNNER/_work/repo/.gocache size="
+has "$tmp/dry" "would remove run evidence $HOME/.no-mistakes/evidence/OLDDONE size="
+has "$tmp/dry" "skip run evidence $HOME/.no-mistakes/evidence/OLDLIVE: run is running"
+! grep -q NEWDONE "$tmp/dry" || fail "recent run evidence offered"
+has "$tmp/dry" 'would archive evidence finished entries=2 videos=1 size='
+has "$tmp/dry" 'skip evidence queued: task not done'
+has "$tmp/dry" 'skip evidence live: task record still live'
+has "$tmp/dry" "offer build output $AR/data-1/finished/simbuild size="
+! grep -q 'queued/build' "$tmp/dry" || fail "build output of a queued task offered"
+
+touch "$tmp/worker"
+hygiene sweep > "$tmp/busy"
+has "$tmp/busy" "skip cache $RUNNER/_work/repo/.gocache: its runner has a job running"
+rm "$tmp/worker"
+
+# keep list: nothing under or above a kept path goes
+printf '%s\n%s\n' "$RUNNER/_work/repo/.gocache/obj" "$POOL/1" > "$HM/config/hygiene-keep"
+hygiene sweep --yes > "$tmp/kept"
+has "$tmp/kept" "skip slot demo-abc/1 $POOL/1/demo: kept by keep list"
+has "$tmp/kept" "skip cache $RUNNER/_work/repo/.gocache: kept by keep list"
+[ -d "$POOL/1/demo" ] && [ -f "$RUNNER/_work/repo/.gocache/obj" ] || fail "kept path removed"
+[ ! -e "$RUNNER/_work/repo/.gomodcache" ] || fail "read-only module cache not removed"
+[ ! -e "$HOME/.no-mistakes/evidence/OLDDONE" ] || fail "old run evidence not removed"
+[ -d "$HOME/.no-mistakes/evidence/OLDLIVE" ] || fail "active run evidence removed"
+[ -f "$HM/data/finished/report.md" ] && [ ! -e "$HM/data/finished/shots" ] || fail "finished data not packed"
+tar -tf "$AR/data/finished.tar" | grep -qx shots/a.png || fail "tar lacks the packed file"
+! tar -tf "$AR/data/finished.tar" | grep -q 'mp4\|report.md' || fail "tar holds a video or report"
+[ "$(cat "$AR/videos/data/finished/shots/a.mp4")" = film ] || fail "video not moved into the archive"
+[ -f "$HM/data/queued/notes.txt" ] && [ -f "$HM/data/live/notes.txt" ] || fail "unfinished task data touched"
+[ -f "$AR/data-1/finished/simbuild/o" ] || fail "build output removed without --archive-builds"
+
+rm "$HM/config/hygiene-keep"
+hygiene sweep --yes --archive-builds > "$tmp/all"
+[ ! -e "$POOL/1/demo" ] && [ -d "$POOL/2/demo" ] && [ -d "$POOL/3/demo" ] || fail "slot removal"
+! grep -q -- --include "$STUB_LOG" || fail "treehouse called with an --include flag"
+[ ! -e "$AR/data-1/finished/simbuild" ] && [ -f "$AR/data-1/queued/build/o" ] || fail "build output removal"
+
+# an unmounted archive keeps the originals
+mkdir -p "$HM/data/finished/again"
+echo x > "$HM/data/finished/again/x"
+printf 'runner-work-root %s\narchive-dir /Volumes/fm-no-such-volume/a\n' "$RUNNER/_work" > "$HM/config/hygiene"
+hygiene sweep --yes > "$tmp/noarchive"
+has "$tmp/noarchive" 'skip evidence finished: archive volume /Volumes/fm-no-such-volume is not mounted'
+[ -f "$HM/data/finished/again/x" ] || fail "originals removed without an archive"
+
+# an unreadable setting removes nothing
+echo 'typo /x' >> "$HM/config/hygiene"
+! hygiene sweep --yes >/dev/null 2>&1 || fail "swept with a bad config"
+[ -f "$HM/data/finished/again/x" ] || fail "removed with a bad config"
+rm "$tmp/stubs/ps"
+PATH=${PATH#"$tmp/stubs:"}
 
 # alarms and the watcher's early warning, against a fake df
 # shellcheck source=bin/fm-timeout-lib.sh

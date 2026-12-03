@@ -1,0 +1,250 @@
+// Package hygiene reports disk pressure and removes finished-work leftovers for
+// a firstmate home. bin/fm-hygiene.sh owns the operator contract.
+package hygiene
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Threshold is one config/disk-thresholds entry.
+type Threshold struct {
+	Mount string
+	GB    int64
+}
+
+// Settings is config/hygiene plus its defaults.
+type Settings struct {
+	RunnerRoots    []string
+	ArchiveDir     string
+	EvidenceDir    string
+	EvidenceMaxAge int // days
+}
+
+var digits = regexp.MustCompile(`^[0-9]+$`)
+
+// splitLast splits "mount with spaces 15" into mount and last token.
+func splitLast(rest string) (string, string) {
+	i := strings.LastIndexAny(rest, " \t")
+	if i < 0 {
+		return "", rest
+	}
+	return strings.TrimRight(rest[:i], " \t"), rest[i+1:]
+}
+
+func unquote(m string) string {
+	for _, q := range []string{`"`, "'"} {
+		m = strings.TrimSuffix(strings.TrimPrefix(m, q), q)
+	}
+	return strings.ReplaceAll(m, `\ `, " ")
+}
+
+// ParseThresholds reads config/disk-thresholds with its compatibility forms.
+func ParseThresholds(path string) []Threshold {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return []Threshold{{"/", 15}, {"/Volumes/Mac Extended", 5}}
+	}
+	var out []Threshold
+	add := func(mount, gb string) {
+		n, err := strconv.ParseInt(gb, 10, 64)
+		if mount != "" && digits.MatchString(gb) && err == nil {
+			out = append(out, Threshold{mount, n})
+		}
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		first, rest := line, ""
+		if i := strings.IndexAny(line, " \t"); i >= 0 {
+			first, rest = line[:i], strings.TrimSpace(line[i:])
+		}
+		mount, gb := splitLast(rest)
+		mount = unquote(mount)
+		switch first {
+		case "internal":
+			if mount == "" {
+				mount = "/"
+			}
+			add(mount, gb)
+		case "external", "external-volumes", "external-volumes:", "external_volumes", "external_volumes:":
+			add(mount, gb)
+		case "internal-threshold-gb", "internal_threshold_gb":
+			add("/", rest)
+		default:
+			if strings.HasPrefix(first, "/") {
+				add(first, rest)
+			}
+		}
+	}
+	if len(out) == 0 {
+		out = []Threshold{{"/", 15}}
+	}
+	return out
+}
+
+func expandHome(p, home string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		p = home + p[1:]
+	}
+	return filepath.Clean(p)
+}
+
+// configLines returns the non-empty, non-comment lines of an optional file.
+func configLines(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line != "" && !strings.HasPrefix(line, "#") {
+			out = append(out, line)
+		}
+	}
+	return out, sc.Err()
+}
+
+// LoadSettings reads config/hygiene. Any line it cannot understand is an error,
+// so a typo never silently falls back to a default that removes something else.
+func LoadSettings(path, home, nmHome string) (Settings, error) {
+	if nmHome == "" {
+		nmHome = filepath.Join(home, ".no-mistakes")
+	}
+	s := Settings{
+		ArchiveDir:     "/Volumes/Mac Extd/firstmate-archive",
+		EvidenceDir:    filepath.Join(nmHome, "evidence"),
+		EvidenceMaxAge: 2,
+	}
+	lines, err := configLines(path)
+	if err != nil {
+		return s, err
+	}
+	for _, line := range lines {
+		key, val := line, ""
+		if i := strings.IndexAny(line, " \t"); i >= 0 {
+			key, val = line[:i], unquote(strings.TrimSpace(line[i:]))
+		}
+		if key == "evidence-max-age-days" {
+			n, err := strconv.Atoi(val)
+			if err != nil || n < 0 {
+				return s, fmt.Errorf("%s: invalid line: %s", path, line)
+			}
+			s.EvidenceMaxAge = n
+			continue
+		}
+		p := expandHome(val, home)
+		if val == "" || !filepath.IsAbs(p) {
+			return s, fmt.Errorf("%s: invalid line: %s", path, line)
+		}
+		switch key {
+		case "runner-work-root":
+			s.RunnerRoots = append(s.RunnerRoots, p)
+		case "archive-dir":
+			s.ArchiveDir = p
+		case "evidence-dir":
+			s.EvidenceDir = p
+		default:
+			return s, fmt.Errorf("%s: unknown setting: %s", path, key)
+		}
+	}
+	if len(s.RunnerRoots) == 0 {
+		s.RunnerRoots = []string{"/Volumes/Mac Extd/actions-runner-work"}
+		local, _ := filepath.Glob(filepath.Join(home, "actions-runner*", "_work"))
+		s.RunnerRoots = append(s.RunnerRoots, local...)
+	}
+	return s, nil
+}
+
+// KeepList is config/hygiene-keep: paths the sweep never touches.
+type KeepList []string
+
+// LoadKeepList reads one absolute (or ~/) path per line.
+func LoadKeepList(path, home string) (KeepList, error) {
+	lines, err := configLines(path)
+	if err != nil {
+		return nil, err
+	}
+	var k KeepList
+	for _, line := range lines {
+		p := expandHome(unquote(line), home)
+		if !filepath.IsAbs(p) {
+			return nil, fmt.Errorf("%s: not an absolute path: %s", path, line)
+		}
+		k = append(k, p)
+		if r, err := filepath.EvalSymlinks(p); err == nil && r != p {
+			k = append(k, r)
+		}
+	}
+	return k, nil
+}
+
+// under reports whether p is dir or inside it. Case is folded because the
+// default macOS filesystems and exFAT ignore it, and over-protecting is safe.
+func under(p, dir string) bool {
+	p, dir = strings.ToLower(filepath.Clean(p)), strings.ToLower(filepath.Clean(dir))
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
+
+func spellings(p string) []string {
+	if r, err := filepath.EvalSymlinks(p); err == nil && r != p {
+		return []string{p, r}
+	}
+	return []string{p}
+}
+
+// simulator reports a path that belongs to simulator devices or runtimes.
+func simulator(p string) bool {
+	for _, part := range strings.Split(strings.ToLower(p), "/") {
+		if part == "coresimulator" || part == "xctestdevices" {
+			return true
+		}
+	}
+	return false
+}
+
+// Covers reports that p itself is kept (it is, or is inside, a kept path).
+func (k KeepList) Covers(p string) bool {
+	for _, s := range spellings(p) {
+		if simulator(s) {
+			return true
+		}
+		for _, kept := range k {
+			if under(s, kept) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Blocks reports that removing the tree at p would touch something kept.
+func (k KeepList) Blocks(p string) bool {
+	if k.Covers(p) {
+		return true
+	}
+	for _, s := range spellings(p) {
+		for _, kept := range k {
+			if under(kept, s) {
+				return true
+			}
+		}
+	}
+	return false
+}

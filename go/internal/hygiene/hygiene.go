@@ -1,0 +1,700 @@
+package hygiene
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	usage       = "Usage: fm-hygiene.sh report [--treehouse-root PATH] | sweep [--yes] [--archive-builds] [--treehouse-root PATH] | alarms"
+	gb    int64 = 1 << 30
+	// alarms calls a mount "near" while it is within this of its threshold.
+	clearMarginGB = 2
+)
+
+type env struct {
+	out                       io.Writer
+	home, state, data, config string
+	root                      string // firstmate code root
+	userHome, treehouseRoot   string
+	cwd                       string
+	thresholds                []Threshold
+	settings                  Settings
+	keep                      KeepList
+	tasks                     Tasks
+	yes, builds               bool
+	freed                     int64
+}
+
+// Main runs one fm-hygiene command and returns its exit status.
+func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	cmd := ""
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	if cmd != "report" && cmd != "sweep" && cmd != "alarms" {
+		fmt.Fprintln(stdout, usage)
+		return 2
+	}
+	or := func(v, d string) string {
+		if v != "" {
+			return v
+		}
+		return d
+	}
+	root := getenv("FM_ROOT_OVERRIDE")
+	home := or(getenv("FM_HOME"), root)
+	if home == "" {
+		fmt.Fprintln(stderr, "fm-hygiene: FM_HOME or FM_ROOT_OVERRIDE is required")
+		return 2
+	}
+	e := &env{
+		out:      stdout,
+		root:     root,
+		home:     home,
+		state:    or(getenv("FM_STATE_OVERRIDE"), filepath.Join(home, "state")),
+		data:     or(getenv("FM_DATA_OVERRIDE"), filepath.Join(home, "data")),
+		config:   or(getenv("FM_CONFIG_OVERRIDE"), filepath.Join(home, "config")),
+		userHome: getenv("HOME"),
+	}
+	e.cwd, _ = os.Getwd()
+	e.treehouseRoot = or(getenv("FM_TREEHOUSE_ROOT_OVERRIDE"), or(getenv("TREEHOUSE_ROOT"), e.userHome))
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--treehouse-root" && i+1 < len(args):
+			i++
+			e.treehouseRoot = args[i]
+		case cmd == "sweep" && (args[i] == "--yes" || args[i] == "-y"):
+			e.yes = true
+		case cmd == "sweep" && args[i] == "--archive-builds":
+			e.builds = true
+		default:
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+	}
+	e.thresholds = ParseThresholds(filepath.Join(e.config, "disk-thresholds"))
+	if cmd == "alarms" {
+		e.alarms()
+		return 0
+	}
+	var err error
+	if e.userHome == "" {
+		err = errors.New("HOME is not set")
+	}
+	if err == nil {
+		e.settings, err = LoadSettings(filepath.Join(e.config, "hygiene"), e.userHome, getenv("NM_HOME"))
+	}
+	if err == nil {
+		e.keep, err = LoadKeepList(filepath.Join(e.config, "hygiene-keep"), e.userHome)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "fm-hygiene:", err)
+		return 2
+	}
+	e.tasks = LoadTasks(e.home, e.data, e.state, getenv("TASKS_AXI_BACKEND"))
+	if cmd == "report" {
+		e.report()
+	} else {
+		e.sweep()
+	}
+	return 0
+}
+
+func human(b int64) string {
+	switch {
+	case b >= gb:
+		return fmt.Sprintf("%.1fGB", float64(b)/float64(gb))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1fMB", float64(b)/(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.1fKB", float64(b)/(1<<10))
+	}
+	return fmt.Sprintf("%dB", b)
+}
+
+// run executes an external tool and returns its combined output.
+func run(timeout time.Duration, dir, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, name, args...)
+	c.Dir = dir
+	c.WaitDelay = time.Second
+	out, err := c.CombinedOutput()
+	return string(out), err
+}
+
+// freeBytes asks df, so a missing or unmounted path reads as unavailable.
+func freeBytes(mount string) (int64, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "df", "-Pk", mount).Output()
+	if err != nil {
+		return 0, false
+	}
+	lines := strings.Split(string(out), "\n")
+	if len(lines) < 2 {
+		return 0, false
+	}
+	f := strings.Fields(lines[1])
+	if len(f) < 4 {
+		return 0, false
+	}
+	kb, err := strconv.ParseInt(f[3], 10, 64)
+	return kb * 1024, err == nil
+}
+
+func (e *env) alarms() {
+	for _, t := range e.thresholds {
+		free, ok := freeBytes(t.Mount)
+		switch {
+		case !ok:
+		case free < t.GB*gb:
+			fmt.Fprintf(e.out, "low\t%s\t%s free %s, under %dGB\n", t.Mount, t.Mount, human(free), t.GB)
+		case free < (t.GB+clearMarginGB)*gb:
+			fmt.Fprintf(e.out, "near\t%s\n", t.Mount)
+		}
+	}
+}
+
+func (e *env) disk() {
+	for _, t := range e.thresholds {
+		free, ok := freeBytes(t.Mount)
+		if !ok {
+			fmt.Fprintf(e.out, "disk: %s unavailable\n", t.Mount)
+			continue
+		}
+		fmt.Fprintf(e.out, "disk: %s free=%s threshold=%dGB\n", t.Mount, human(free), t.GB)
+		if free < t.GB*gb {
+			fmt.Fprintf(e.out, "ALARM: %s free below %dGB\n", t.Mount, t.GB)
+		}
+	}
+}
+
+// entries lists the real sub-folders of dir in name order.
+func entries(dir string) (out []string) {
+	list, _ := os.ReadDir(dir)
+	for _, d := range list {
+		if d.IsDir() {
+			out = append(out, d.Name())
+		}
+	}
+	return out
+}
+
+func (e *env) report() {
+	fmt.Fprintln(e.out, "=== fm-hygiene report ===")
+	fmt.Fprintln(e.out, "-- disk --")
+	e.disk()
+	fmt.Fprintln(e.out, "-- treehouse slots --")
+	for _, s := range e.slots() {
+		verdict := e.slotVerdict(s)
+		status, class := "available", "idle/unleased (candidate)"
+		switch verdict {
+		case "":
+		case "leased", "in-use":
+			status, class = verdict, "held-live ("+verdict+")"
+		default:
+			status, class = "kept", verdict+" (NEVER TOUCH)"
+		}
+		fmt.Fprintf(e.out, "slot: %s %s status=%s class=%s\n", s.name, s.path, status, class)
+	}
+	fmt.Fprintln(e.out, "-- evidence --")
+	for _, id := range entries(e.data) {
+		fmt.Fprintf(e.out, "evidence: %s size=%s\n", id, human(diskBytes(filepath.Join(e.data, id))))
+	}
+}
+
+func (e *env) sweep() {
+	mode := " (dry run)"
+	if e.yes {
+		mode = " (execute)"
+	}
+	fmt.Fprintln(e.out, "=== fm-hygiene sweep"+mode+" ===")
+	fmt.Fprintln(e.out, "-- treehouse --")
+	e.sweepSlots()
+	fmt.Fprintln(e.out, "-- caches --")
+	e.sweepCaches()
+	fmt.Fprintln(e.out, "-- no-mistakes evidence --")
+	e.sweepEvidence()
+	fmt.Fprintln(e.out, "-- evidence --")
+	e.sweepData()
+	fmt.Fprintln(e.out, "-- archived build output --")
+	e.sweepBuilds()
+	fmt.Fprintf(e.out, "space freed (dry-run estimated if dry): %s\n", human(e.freed))
+	fmt.Fprintln(e.out, "-- disk --")
+	e.disk()
+}
+
+// drop plans or performs the removal of one tree and prints the outcome.
+func (e *env) drop(kind, path, videoDir string) {
+	size := diskBytes(path)
+	if !e.yes {
+		note := ""
+		if v, _ := videos(path); len(v) > 0 {
+			note = fmt.Sprintf(" [%d video(s) move to the archive first]", len(v))
+		}
+		fmt.Fprintf(e.out, "would remove %s %s size=%s%s\n", kind, path, human(size), note)
+		e.freed += size
+		return
+	}
+	if err := removeTree(path, e.settings.ArchiveDir, videoDir); err != nil {
+		fmt.Fprintf(e.out, "skip %s %s: %v\n", kind, path, err)
+		return
+	}
+	fmt.Fprintf(e.out, "removed %s %s size=%s\n", kind, path, human(size))
+	e.freed += size
+}
+
+// ---- treehouse ----
+
+type slot struct{ pool, name, path string }
+
+// slots reads every pool under the treehouse root.
+func (e *env) slots() (out []slot) {
+	base := e.treehouseRoot
+	if exists(filepath.Join(base, ".treehouse")) {
+		base = filepath.Join(base, ".treehouse")
+	}
+	for _, pool := range entries(base) {
+		data, err := os.ReadFile(filepath.Join(base, pool, "treehouse-state.json"))
+		if err != nil {
+			continue
+		}
+		var st struct {
+			Worktrees []struct{ Name, Path string }
+		}
+		if json.Unmarshal(data, &st) != nil {
+			fmt.Fprintf(e.out, "skip pool %s: unreadable state\n", pool)
+			continue
+		}
+		for _, w := range st.Worktrees {
+			if filepath.IsAbs(w.Path) && exists(w.Path) {
+				out = append(out, slot{pool, w.Name, w.Path})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	return out
+}
+
+func (e *env) heldByTask(path string) bool {
+	metas, _ := filepath.Glob(filepath.Join(e.state, "*.meta"))
+	for _, m := range metas {
+		data, err := os.ReadFile(m)
+		if err != nil {
+			return true // cannot tell, so treat as held
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			for _, key := range []string{"worktree=", "home="} {
+				if v, ok := strings.CutPrefix(line, key); ok && v != "" {
+					for _, s := range spellings(path) {
+						for _, held := range spellings(v) {
+							if under(held, s) {
+								return true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+var previewTag = regexp.MustCompile(`(?m)^\s+\S+\s+\[([^\]\n]+)\]\s`)
+
+// ClassifyPreview reads a single-target "treehouse destroy" dry run: "" means
+// treehouse itself calls the slot disposable, anything else is why it stays.
+func ClassifyPreview(out string) string {
+	m := previewTag.FindAllStringSubmatch(out, -1)
+	if len(m) != 1 {
+		return "unverified"
+	}
+	if m[0][1] == "disposable" && strings.Contains(out, "would destroy 1 worktree") {
+		return ""
+	}
+	if m[0][1] == "disposable" {
+		return "unverified"
+	}
+	return m[0][1]
+}
+
+// slotVerdict returns why a slot must stay, or "" when it can go. The git stash
+// is repository-wide, so it says nothing about one slot and is not consulted.
+func (e *env) slotVerdict(s slot) string {
+	switch {
+	case e.keep.Blocks(s.path):
+		return "kept by keep list"
+	case e.heldByTask(s.path):
+		return "held by live task"
+	case (e.cwd != "" && under(e.cwd, s.path)) || (e.root != "" && under(e.root, s.path)):
+		return "running from it"
+	}
+	// Dry run: treehouse decides; nothing is removed without --yes.
+	out, err := run(2*time.Minute, "/", "treehouse", "destroy", s.path)
+	if err != nil {
+		return "unverified"
+	}
+	if why := ClassifyPreview(out); why != "" {
+		return why
+	}
+	// treehouse ignores ignored files; a video among them would be lost.
+	found, err := videos(s.path)
+	if err != nil {
+		return "unreadable"
+	}
+	for _, v := range found {
+		rel, _ := filepath.Rel(s.path, v)
+		if _, err := run(time.Minute, s.path, "git", "ls-files", "--error-unmatch", "--", rel); err != nil {
+			return "holds an untracked video"
+		}
+	}
+	return ""
+}
+
+func (e *env) sweepSlots() {
+	for _, s := range e.slots() {
+		label := s.pool + "/" + s.name + " " + s.path
+		if why := e.slotVerdict(s); why != "" {
+			fmt.Fprintf(e.out, "skip slot %s: %s\n", label, why)
+			continue
+		}
+		size := diskBytes(s.path)
+		if !e.yes {
+			fmt.Fprintf(e.out, "would remove slot %s size=%s [merged]\n", label, human(size))
+			e.freed += size
+			continue
+		}
+		out, err := run(10*time.Minute, "/", "treehouse", "destroy", s.path, "--yes")
+		if err != nil || exists(s.path) {
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			fmt.Fprintf(e.out, "skip slot %s: treehouse did not remove it: %s\n", label, strings.TrimSpace(lines[len(lines)-1]))
+			continue
+		}
+		fmt.Fprintf(e.out, "removed slot %s size=%s\n", label, human(size))
+		e.freed += size
+	}
+}
+
+// ---- runner caches ----
+
+// busyWorkDirs returns the work folders of runners that have a Runner.Worker.
+// An error means it cannot be told which runner is busy.
+func busyWorkDirs() ([]string, error) {
+	out, err := run(30*time.Second, "/", "ps", "-axo", "comm=")
+	if err != nil {
+		return nil, fmt.Errorf("ps failed: %w", err)
+	}
+	var busy []string
+	for _, line := range strings.Split(out, "\n") {
+		p := strings.TrimSpace(line)
+		if filepath.Base(p) != "Runner.Worker" {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			return nil, errors.New("a Runner.Worker of unknown location is running")
+		}
+		install := filepath.Dir(filepath.Dir(p))
+		var cfg struct{ WorkFolder string }
+		if data, err := os.ReadFile(filepath.Join(install, ".runner")); err == nil {
+			_ = json.Unmarshal([]byte(strings.TrimPrefix(string(data), "\ufeff")), &cfg)
+		}
+		work := cfg.WorkFolder
+		if work == "" {
+			work = "_work"
+		}
+		if !filepath.IsAbs(work) {
+			work = filepath.Join(install, work)
+		}
+		resolved, err := filepath.EvalSymlinks(work)
+		if err != nil {
+			return nil, fmt.Errorf("a Runner.Worker is running and %s cannot be resolved", work)
+		}
+		busy = append(busy, resolved)
+	}
+	return busy, nil
+}
+
+func findCaches(roots []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, root := range roots {
+		resolved, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			continue
+		}
+		dirs := []string{resolved}
+		// A root may hold links to the runners' work folders.
+		list, _ := os.ReadDir(resolved)
+		for _, d := range list {
+			if d.Type()&fs.ModeSymlink != 0 {
+				if r, err := filepath.EvalSymlinks(filepath.Join(resolved, d.Name())); err == nil {
+					dirs = append(dirs, r)
+				}
+			}
+		}
+		for _, dir := range dirs {
+			_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+				if err != nil || !d.IsDir() {
+					return nil
+				}
+				switch d.Name() {
+				case ".gocache", ".gomodcache":
+					if !seen[p] {
+						seen[p] = true
+						out = append(out, p)
+					}
+					return fs.SkipDir
+				case ".git", "node_modules":
+					return fs.SkipDir
+				}
+				if rel, _ := filepath.Rel(dir, p); strings.Count(rel, "/") >= 6 {
+					return fs.SkipDir
+				}
+				return nil
+			})
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (e *env) sweepCaches() {
+	for _, c := range findCaches(e.settings.RunnerRoots) {
+		if e.keep.Blocks(c) {
+			fmt.Fprintf(e.out, "skip cache %s: kept by keep list\n", c)
+			continue
+		}
+		// Checked again for each cache: a job can start during the sweep.
+		busy, err := busyWorkDirs()
+		if err != nil {
+			fmt.Fprintf(e.out, "skip cache %s: %v\n", c, err)
+			continue
+		}
+		running := false
+		for _, work := range busy {
+			running = running || under(c, work)
+		}
+		if running {
+			fmt.Fprintf(e.out, "skip cache %s: its runner has a job running\n", c)
+			continue
+		}
+		e.drop("cache", c, filepath.Join(e.settings.ArchiveDir, "videos", "caches", filepath.Base(filepath.Dir(c))+filepath.Base(c)))
+	}
+}
+
+// ---- no-mistakes evidence ----
+
+var runStatus = regexp.MustCompile(`(?m)^  status: (\S+)\s*$`)
+
+// RunFinished reads "no-mistakes axi status --run <id>" and returns why the
+// run's evidence must stay, or "" for a run that has ended.
+func RunFinished(out, id string) string {
+	if !strings.Contains(out, `id: "`+id+`"`) {
+		return "no-mistakes does not report this run"
+	}
+	// The run block comes first; read the status that follows its id.
+	m := runStatus.FindStringSubmatch(out[strings.Index(out, `id: "`+id+`"`):])
+	if m == nil {
+		return "no-mistakes reports no status"
+	}
+	switch m[1] {
+	case "completed", "failed", "cancelled":
+		return ""
+	}
+	return "run is " + m[1]
+}
+
+// newest is the latest modification time anywhere in the tree.
+func newest(root string) (t time.Time) {
+	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil {
+			if info, err := d.Info(); err == nil && info.ModTime().After(t) {
+				t = info.ModTime()
+			}
+		}
+		return nil
+	})
+	return t
+}
+
+func (e *env) sweepEvidence() {
+	cutoff := time.Now().Add(-time.Duration(e.settings.EvidenceMaxAge) * 24 * time.Hour)
+	for _, id := range entries(e.settings.EvidenceDir) {
+		path := filepath.Join(e.settings.EvidenceDir, id)
+		if newest(path).After(cutoff) {
+			continue
+		}
+		if e.keep.Blocks(path) {
+			fmt.Fprintf(e.out, "skip run evidence %s: kept by keep list\n", path)
+			continue
+		}
+		out, err := run(time.Minute, "/", "no-mistakes", "axi", "status", "--run", id)
+		why := RunFinished(out, id)
+		if err != nil {
+			why = "no-mistakes could not confirm the run"
+		}
+		if why != "" {
+			fmt.Fprintf(e.out, "skip run evidence %s: %s\n", path, why)
+			continue
+		}
+		e.drop("run evidence", path, filepath.Join(e.settings.ArchiveDir, "videos", "run-evidence", id))
+	}
+}
+
+// ---- finished tasks' data folders ----
+
+func (e *env) sweepData() {
+	for _, id := range entries(e.data) {
+		if why := e.tasks.Unfinished(id); why != "" {
+			fmt.Fprintf(e.out, "skip evidence %s: %s\n", id, why)
+			continue
+		}
+		dir := filepath.Join(e.data, id)
+		plan, vids, err := packPlan(dir, e.keep)
+		if err != nil {
+			fmt.Fprintf(e.out, "skip evidence %s: %v\n", id, err)
+			continue
+		}
+		if !hasContent(plan) && len(vids) == 0 {
+			continue
+		}
+		var size int64
+		for _, p := range plan {
+			if !p.info.IsDir() {
+				size += diskBytes(filepath.Join(dir, p.rel))
+			}
+		}
+		for _, v := range vids {
+			size += diskBytes(filepath.Join(dir, v))
+		}
+		if !e.yes {
+			fmt.Fprintf(e.out, "would archive evidence %s entries=%d videos=%d size=%s\n", id, len(plan), len(vids), human(size))
+			e.freed += size
+			continue
+		}
+		freed, note, err := e.archiveData(id, dir, plan, vids)
+		e.freed += freed
+		if err != nil {
+			fmt.Fprintf(e.out, "skip evidence %s: %v\n", id, err)
+			continue
+		}
+		fmt.Fprintf(e.out, "archived evidence %s %s size=%s\n", id, note, human(freed))
+	}
+}
+
+func (e *env) archiveData(id, dir string, plan []packEntry, vids []string) (freed int64, note string, err error) {
+	if err := archiveReady(e.settings.ArchiveDir); err != nil {
+		return 0, "", err
+	}
+	var notes []string
+	if hasContent(plan) {
+		base := filepath.Join(e.settings.ArchiveDir, "data")
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			return 0, "", err
+		}
+		dst := freeName(filepath.Join(base, id), ".tar")
+		partial := dst + ".partial"
+		defer os.Remove(partial)
+		if err := writeTar(partial, dir, plan); err != nil {
+			return 0, "", fmt.Errorf("archive not written: %w", err)
+		}
+		if err := verifyTar(partial, plan); err != nil {
+			return 0, "", fmt.Errorf("archive did not verify: %w", err)
+		}
+		if err := os.Rename(partial, dst); err != nil {
+			return 0, "", err
+		}
+		notes = append(notes, "to "+dst)
+	}
+	// Videos are moved, never packed or deleted.
+	videoDir := filepath.Join(e.settings.ArchiveDir, "videos", "data", id)
+	for _, v := range vids {
+		src := filepath.Join(dir, v)
+		size := diskBytes(src)
+		if err := moveFile(src, filepath.Join(videoDir, v)); err != nil {
+			return freed, "", fmt.Errorf("could not move video %s: %w", v, err)
+		}
+		freed += size
+	}
+	if len(vids) > 0 {
+		notes = append(notes, fmt.Sprintf("videos=%d to %s", len(vids), videoDir))
+	}
+	if exists(filepath.Join(e.state, id+".meta")) {
+		return freed, "", errors.New("task became live, originals kept")
+	}
+	// Folders that held only videos are packed entries too, so they go here.
+	n, left := removePacked(dir, plan)
+	if left > 0 {
+		notes = append(notes, fmt.Sprintf("kept=%d changed", left))
+	}
+	return freed + n, strings.Join(notes, " "), nil
+}
+
+// ---- build output inside the archive ----
+
+// BuildOutput names simulator and build output folders.
+func BuildOutput(name string) bool {
+	n := strings.ToLower(name)
+	return n == "build" || strings.HasPrefix(n, "simbuild") || strings.HasPrefix(n, "deriveddata")
+}
+
+// taskFolders lists the archive's folders that belong to a finished task.
+func (e *env) taskFolders() (out []string) {
+	var dirs []string
+	for _, name := range entries(e.settings.ArchiveDir) {
+		p := filepath.Join(e.settings.ArchiveDir, name)
+		if name == "data" || strings.HasPrefix(name, "data-") {
+			for _, sub := range entries(p) {
+				dirs = append(dirs, filepath.Join(p, sub))
+			}
+		} else if name != "videos" {
+			dirs = append(dirs, p)
+		}
+	}
+	for _, d := range dirs {
+		if e.tasks.Unfinished(filepath.Base(d)) == "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func (e *env) sweepBuilds() {
+	if e.settings.ArchiveDir == "" || !exists(e.settings.ArchiveDir) {
+		return
+	}
+	for _, folder := range e.taskFolders() {
+		_ = filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() || p == folder {
+				return nil
+			}
+			if !BuildOutput(d.Name()) {
+				return nil
+			}
+			switch {
+			case e.keep.Blocks(p):
+				fmt.Fprintf(e.out, "skip build output %s: kept by keep list\n", p)
+			case !e.builds:
+				fmt.Fprintf(e.out, "offer build output %s size=%s (remove with --archive-builds --yes)\n", p, human(diskBytes(p)))
+			default:
+				rel, _ := filepath.Rel(e.settings.ArchiveDir, p)
+				e.drop("build output", p, filepath.Join(e.settings.ArchiveDir, "videos", "builds", rel))
+			}
+			return fs.SkipDir
+		})
+	}
+}
