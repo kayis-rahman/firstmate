@@ -340,8 +340,14 @@ A file at `~/.local/bin/fm-remote-entrypoint.sh` that is not Firstmate's own sym
 | Requirement | Tools |
 | --- | --- |
 | Always required | `git`, `jq`, the selected backend's CLI (`herdr` or `rex`), compatible `tasks-axi`, and `treehouse` |
-| At least one of | `claude`, `codex`, `opencode`, `pi`, `pi-signed`, `grok`, `kimi`, or `omp` |
+| At least one of | `claude`, `codex`, `opencode`, `pi`, `pi-signed`, `grok`, `kimi`, `omp`, or `agy` |
 | Additionally required on macOS | `lsof`, so the doctor and guard can prove which process owns the session socket |
+
+### agy on a headless Linux host
+
+An `agy` remote second mate launches through the same host-local spawn as any other harness.
+Its pane is born from the host's long-lived Herdr server, which carries no `SSH_CONNECTION`, so the launch sets `SSH_CONNECTION=fm-remote-secondmate` and agy uses its file-based token store rather than probing a desktop keyring the host lacks.
+Sign agy in on that host once (the token lives under `~/.gemini/antigravity-cli/`); `agy models` on the host must list the pinned model, and `config/agy-accounts` does not apply to a remote second mate.
 
 ## Provision a route
 
@@ -750,6 +756,7 @@ bin/fm-test-run.sh tests/fm-remote-reply.test.sh
 bin/fm-test-run.sh tests/fm-remote-backlog-handoff.test.sh
 bin/fm-test-run.sh tests/fm-remote-secondmate-lifecycle-e2e.test.sh
 bin/fm-test-run.sh tests/fm-remote-secondmate-omp.test.sh
+bin/fm-test-run.sh tests/fm-remote-secondmate-agy.test.sh
 bin/fm-test-run.sh tests/fm-remote-secondmate-trace-context.test.sh
 ```
 

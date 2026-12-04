@@ -1509,7 +1509,7 @@ spawn_remote_secondmate() {
     harness=$("$FM_ROOT/bin/fm-harness.sh" secondmate "$id")
   fi
   case "$harness" in
-  claude | codex | opencode | pi | pi-signed | grok | kimi | cursor | omp) ;;
+  claude | codex | opencode | pi | pi-signed | grok | kimi | cursor | omp | agy) ;;
   *)
     fm_lock_release "$registry_lock" || true
     fm_lock_release "$SPAWN_TASK_LOCK" || true
@@ -8055,6 +8055,15 @@ if [ -n "$WORKER_ACCOUNT" ]; then
   esac
 elif [ "$HARNESS" = claude ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   LAUNCH="CLAUDE_CONFIG_DIR=$(shell_quote "$CLAUDE_CONFIG_DIR") $LAUNCH"
+fi
+# A remote secondmate's agy pane is born from the host's long-lived Herdr server,
+# whose environment carries no SSH_CONNECTION, so agy would first try the desktop
+# keyring (absent on a headless Linux host) before falling back to its file token.
+# agy selects file-based token storage outright when SSH_CONNECTION is non-empty
+# ("Using file-based token storage because SSH session detected"), so the launch
+# sets that marker itself; bin/fm-remote-secondmate-control.sh sets the opt-in.
+if [ "$HARNESS" = agy ] && [ "$KIND" = secondmate ] && [ "${FM_REMOTE_SECONDMATE_LAUNCH:-}" = 1 ]; then
+  LAUNCH="SSH_CONNECTION=fm-remote-secondmate $LAUNCH"
 fi
 # Like CLAUDE_CONFIG_DIR above, FM_HOME cannot be left to pane inheritance:
 # every worker gets its home explicitly, or its bin/*.sh scripts fall back to
