@@ -321,6 +321,11 @@ case "${1:-} ${2:-}" in
         cat "$FM_TEST_GH_RUNS"
         exit $?
         ;;
+      *" repos/"*"/actions/variables/CI_TIER "*)
+        [ -f "${FM_TEST_GH_CI_TIER:-}" ] || exit 1
+        cat "$FM_TEST_GH_CI_TIER"
+        exit 0
+        ;;
       *" repos/"*"/rules/branches/"*merge_queue*) ;;
       *" repos/"*"/rules/branches/"*)
         if [ -f "${FM_TEST_GH_REQUIRED_RULES_FAIL:-}" ]; then
@@ -770,6 +775,7 @@ run_pr_merge() {
   FM_TEST_GH_BRANCH="$case_dir/github-branch.json" \
   FM_TEST_GH_BRANCH_FAIL="$case_dir/github-branch-fail" \
   FM_TEST_GH_REQUIRED_RULES="$case_dir/github-required-rules.json" \
+  FM_TEST_GH_CI_TIER="$case_dir/github-ci-tier" \
   FM_TEST_GH_REQUIRED_RULES_FAIL="$case_dir/github-required-rules-fail" \
   FM_TEST_META_AT_MERGE="$case_dir/meta-at-merge" \
   FM_TEST_AWAY_RECORD_AFTER_VIEW="$case_dir/away-record-after-view" \
@@ -4455,7 +4461,7 @@ test_quiet_record_keeps_merges_attended() {
   pass "fm-pr-merge keeps a quiet-mode home's merges attended, the named red-check waiver included"
 }
 
-test_allow_red_requires_one_separate_name() {
+test_allow_red_repeats_with_separate_names() {
   local case_dir rc head
   head=afafafafafafafafafafafafafafafafafafafaf
 
@@ -4475,16 +4481,101 @@ test_allow_red_requires_one_separate_name() {
   case_dir=$(make_case github-allow-red-duplicate)
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
-  write_github_red_json "$case_dir" "$head" lint
+  write_github_rollup_json "$case_dir" "$head" \
+    "$(check_run lint COMPLETED FAILURE 2026-01-01T00:00:00Z)" \
+    "$(check_run unit COMPLETED FAILURE 2026-01-01T00:00:00Z)"
   set +e
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/88 \
-    --allow-red lint --allow-red unit > "$case_dir/stdout" 2> "$case_dir/stderr"
+    --allow-red lint > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?
   set -e
-  expect_code 2 "$rc" "github-allow-red-duplicate: duplicate waiver must be refused"
+  expect_code 1 "$rc" "github-allow-red-repeat: waiving only one of two red checks must refuse"
+  assert_grep "check 'unit' is not green" "$case_dir/stderr" \
+    "github-allow-red-repeat: the unwaived red check was not named"
   assert_no_grep 'pr merge' "$case_dir/gh.log" \
-    "github-allow-red-duplicate: gh pr merge ran for duplicate waivers"
-  pass "fm-pr-merge accepts exactly one separately named red-check waiver"
+    "github-allow-red-repeat: gh pr merge ran with an unwaived red check"
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/88 \
+    --allow-red lint --allow-red unit > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "github-allow-red-repeat: two named waivers should merge: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 88 example/repo --squash
+  pass "fm-pr-merge accepts a repeated --allow-red and waives each named red check"
+}
+
+# The CI provider switched off for the repository is read live from its CI_TIER
+# variable, and its failing checks do not block a merge. Only the active
+# provider's checks count, and an unreadable CI_TIER ignores nothing.
+test_github_inactive_ci_provider_checks_are_ignored() {
+  local case_dir head=6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a rc
+  local circle=("$(status_context 'ci/circleci: docs' failure)" "$(status_context 'ci/circleci: fast-guards' error)")
+  local gha_ok gha_red actions_red
+  gha_ok=$(check_run ci COMPLETED SUCCESS 2026-01-01T00:00:00Z)
+  gha_red=$(check_run lint COMPLETED FAILURE 2026-01-01T00:00:00Z)
+  actions_red=$(check_run unit COMPLETED FAILURE 2026-01-01T00:00:00Z | sed 's/"name"/"workflowName":"CI","name"/')
+
+  # github-hosted: CircleCI is off, so its red statuses are ignored and named.
+  case_dir=$(make_case github-ci-tier-circleci-off)
+  mkdir -p "$case_dir/wt"
+  add_gh_mocks "$case_dir" "$head"
+  write_github_rollup_json "$case_dir" "$head" "$gha_ok" "${circle[@]}"
+  printf 'github-hosted\n' > "$case_dir/github-ci-tier"
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/91 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "ci-tier-circleci-off: green active provider should merge: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 91 example/repo --squash
+  assert_grep 'ignored: checks of the inactive CI provider circleci were not counted: ci/circleci: docs, ci/circleci: fast-guards' "$case_dir/stderr" \
+    "ci-tier-circleci-off: ignored checks were not named in the output"
+  assert_grep 'ci_ignored=ci/circleci: docs, ci/circleci: fast-guards' "$case_dir/state/task-x1.meta" \
+    "ci-tier-circleci-off: ignored checks were not recorded in the metadata"
+
+  # circleci: GitHub Actions is off, so its red workflow check is ignored.
+  case_dir=$(make_case github-ci-tier-actions-off)
+  mkdir -p "$case_dir/wt"
+  add_gh_mocks "$case_dir" "$head"
+  write_github_rollup_json "$case_dir" "$head" "$(status_context 'ci/circleci: docs' SUCCESS)" "$actions_red"
+  printf 'circleci\n' > "$case_dir/github-ci-tier"
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/92 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "ci-tier-actions-off: green CircleCI should merge: $(cat "$case_dir/stderr")"
+  assert_grep 'inactive CI provider github-actions were not counted: unit' "$case_dir/stderr" \
+    "ci-tier-actions-off: ignored check was not named"
+
+  # A red check of the active provider still refuses, beside ignored ones.
+  case_dir=$(make_case github-ci-tier-active-red)
+  mkdir -p "$case_dir/wt"
+  add_gh_mocks "$case_dir" "$head"
+  write_github_rollup_json "$case_dir" "$head" "$gha_red" "${circle[@]}"
+  printf 'github-hosted\n' > "$case_dir/github-ci-tier"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/93 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "ci-tier-active-red: a red active-provider check must refuse"
+  assert_grep "check 'lint' is not green" "$case_dir/stderr" "ci-tier-active-red: the red check was not named"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "ci-tier-active-red: gh pr merge ran on a red active check"
+
+  # CI_TIER unreadable (no variable) or unrecognised: nothing is ignored.
+  case_dir=$(make_case github-ci-tier-unreadable)
+  mkdir -p "$case_dir/wt"
+  add_gh_mocks "$case_dir" "$head"
+  write_github_rollup_json "$case_dir" "$head" "$gha_ok" "${circle[@]}"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/94 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "ci-tier-unreadable: unreadable CI_TIER must keep the current refusal"
+  assert_grep "check 'ci/circleci: docs' is not green" "$case_dir/stderr" "ci-tier-unreadable: red check was not refused"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "ci-tier-unreadable: gh pr merge ran"
+  printf 'something-else\n' > "$case_dir/github-ci-tier"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/94 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "ci-tier-unrecognised: unrecognised CI_TIER must keep the current refusal"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "ci-tier-unrecognised: gh pr merge ran"
+  pass "fm-pr-merge ignores only the inactive CI provider's checks, named and recorded, and keeps refusing red active or unknown-tier checks"
 }
 
 test_away_record_permits_any_green_merge_under_away_authority() {
@@ -5513,6 +5604,7 @@ test_github_behind_update_keeps_expected_head_pin
 test_github_updated_head_failure_refuses_without_waiting_for_pending
 test_github_behind_updates_and_rechecks_before_merge
 test_github_red_checks_refuse_and_allow_red_waives_named
+test_github_inactive_ci_provider_checks_are_ignored
 test_github_draft_or_unreadable_draft_state_refuses
 test_superseded_failed_check_run_no_longer_refuses
 test_check_runs_never_supersede_status_contexts
@@ -5525,7 +5617,7 @@ test_undated_runs_never_supersede
 test_allow_red_still_waives_only_the_current_failure
 test_allow_red_is_refused_while_away
 test_quiet_record_keeps_merges_attended
-test_allow_red_requires_one_separate_name
+test_allow_red_repeats_with_separate_names
 test_away_record_permits_any_green_merge_under_away_authority
 test_away_branch_actor_merges_green_under_the_record
 test_away_branch_refuses_when_record_archived_during_preflight
