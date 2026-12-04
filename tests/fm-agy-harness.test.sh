@@ -489,6 +489,9 @@ fake_screen() {
     dialog)
       printf 'Accessing workspace:\n\n%s\n\nDo you trust the contents of this project?\n\nAntigravity CLI requires permission to read, edit, and execute files here.\n\n> Yes, I trust this folder\n  No, exit\n' "$FM_FAKE_PANE_PATH"
       ;;
+    onboarding)
+      printf 'Welcome to Antigravity CLI!\nChoose your color scheme:\n  > terminal\n    light\n    dark\n\n    [Next]\n  up/down Navigate - enter Confirm\n'
+      ;;
     busy)
       printf 'Generating...\n└ Tip: press f to see the full diff.\n\nesc to cancel                                Gemini 3.8 Flash · low\n'
       ;;
@@ -541,6 +544,7 @@ case "${1:-}" in
         *--prompt-interactive*)
           printf '%s\n' "$literal" >> "$FM_FAKE_LAUNCH_LOG"
           printf 'launched\n' > "$FM_FAKE_AGY_STATE"
+          [ "${FM_FAKE_AGY_ONBOARDING:-0}" != 1 ] || printf 'onboarding\n' > "$FM_FAKE_AGY_STATE"
           ;;
       esac
       exit 0
@@ -650,6 +654,7 @@ run_agy_spawn() {
     FM_FAKE_AGY_ASSUME_TRUSTED="${FM_FAKE_AGY_ASSUME_TRUSTED:-0}" \
     FM_FAKE_AGY_RACE="${FM_FAKE_AGY_RACE:-0}" \
     FM_FAKE_AGY_ANSWER="${FM_FAKE_AGY_ANSWER:-works}" \
+    FM_FAKE_AGY_ONBOARDING="${FM_FAKE_AGY_ONBOARDING:-0}" \
     FM_AGY_READY_POLLS=4 FM_AGY_POLL_INTERVAL=0 FM_AGY_MODELS_TIMEOUT=${FM_AGY_MODELS_TIMEOUT:-1} \
     PATH="$fakebin:$BASE_PATH" \
     "$SPAWN" "$id" "$proj" --harness agy --mode no-mistakes --yolo off "$@" 2>&1
@@ -860,6 +865,24 @@ test_agy_unregistered_path_without_a_dialog_fails_the_spawn() {
   pass "fm-spawn: a busy verdict on an unregistered path without a dialog fails and closes the endpoint"
 }
 
+test_agy_first_run_onboarding_fails_the_spawn_with_its_own_reason() {
+  local id rec out rc
+  id="agy-onboard-z14-$$"
+  rec=$(make_agy_spawn_case onboard "$id")
+  read_agy_spawn_record "$rec"
+  rc=0
+  out=$(FM_FAKE_AGY_ONBOARDING=1 FM_AGY_READY_POLLS=40 FM_AGY_POLL_INTERVAL=0.05 run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" \
+    "$FAKEBIN_DIR" "$id" --model gemini-3.8-flash-low) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a pane parked on agy's first-run onboarding must fail the spawn"
+  assert_contains "$out" "first-run onboarding" "the failure did not name the onboarding wizard"
+  assert_not_contains "$out" "spawned $id" "an onboarding-parked pane still reported a successful spawn"
+  [ "$(count_enter_sends "$CASE_DIR/tmux-calls.log")" -le 1 ] \
+    || fail "the gate must never answer the onboarding consent screens"
+  assert_contains "$(cat "$CASE_DIR/tmux-calls.log")" "kill-window" \
+    "a failed agy readiness gate left its launched endpoint running"
+  pass "fm-spawn: agy parked on its first-run onboarding fails with its own reason and answers nothing"
+}
+
 test_agy_pre_trusted_path_that_never_turns_busy_fails_the_spawn() {
   local id rec out rc
   id="agy-idle-z13-$$"
@@ -972,6 +995,7 @@ test_agy_dialog_despite_registration_is_answered_once
 test_agy_unregistered_path_ignores_busy_until_the_dialog_is_answered
 test_agy_unregistered_path_without_a_dialog_fails_the_spawn
 test_agy_pre_trusted_path_that_never_turns_busy_fails_the_spawn
+test_agy_first_run_onboarding_fails_the_spawn_with_its_own_reason
 test_agy_missing_binary_refuses_before_pane_creation
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta
 test_agy_spawn_arms_no_busy_wiring

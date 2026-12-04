@@ -6172,6 +6172,16 @@ opencode2_wait_for_delivery() {
 # answered; on an unregistered path it keeps polling for the dialog instead.
 AGY_TRUST_DIALOG='Do you trust the contents of this project?'
 AGY_TRUST_ANSWERED=0
+# agy 1.5.24 on a host whose agy has never been run interactively covers the TUI
+# with a first-run wizard ("Choose your color scheme", then "Terms of Service &
+# Data Use") while the brief already runs behind it, so no busy row ever renders.
+# The wizard records a consent only the account owner may give, so the gate never
+# answers it; it stops early and names the one-time operator step.
+AGY_ONBOARDING_SEEN=0
+
+agy_pane_shows_onboarding() {  # <plain-pane-capture>
+  printf '%s\n' "$1" | grep -Fq -e 'Choose your color scheme' -e 'Terms of Service & Data Use'
+}
 
 agy_capture() {
   fm_backend_capture "$BACKEND" "$T" 120 "$W" 2>/dev/null || true
@@ -6192,6 +6202,10 @@ agy_wait_for_working() {
   local pane i=0 max=${FM_AGY_READY_POLLS:-60} interval=${FM_AGY_POLL_INTERVAL:-0.5}
   while [ "$i" -lt "$max" ]; do
     pane=$(agy_capture)
+    if agy_pane_shows_onboarding "$pane"; then
+      AGY_ONBOARDING_SEEN=1
+      return 1
+    fi
     if agy_pane_shows_trust_dialog "$pane"; then
       if [ "$AGY_TRUST_ANSWERED" -eq 0 ]; then
         spawn_send_key "$T" Enter
@@ -8590,7 +8604,9 @@ if [ "$HARNESS" = opencode ] && [ "$OPENCODE_MAJOR" -ge 2 ]; then
 fi
 if [ "$HARNESS" = agy ]; then
   if ! agy_wait_for_working; then
-    if [ "$AGY_TRUST_ANSWERED" -eq 1 ]; then
+    if [ "$AGY_ONBOARDING_SEEN" -eq 1 ]; then
+      agy_spawn_fail "agy is parked on its first-run onboarding (color scheme, Terms of Service and data use) in window $T; run agy once interactively as this user on this host and complete it, then relaunch"
+    elif [ "$AGY_TRUST_ANSWERED" -eq 1 ]; then
       agy_spawn_fail "agy did not start processing its brief after the folder-trust dialog was answered in window $T"
     elif [ "$AGY_TRUST_PREREGISTERED" -eq 1 ]; then
       agy_spawn_fail "agy did not start processing its brief in the pre-trusted worktree in window $T"

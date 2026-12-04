@@ -347,7 +347,7 @@ A file at `~/.local/bin/fm-remote-entrypoint.sh` that is not Firstmate's own sym
 
 An `agy` remote second mate launches through the same host-local spawn as any other harness.
 Its pane is born from the host's long-lived Herdr server, which carries no `SSH_CONNECTION`, so the launch sets `SSH_CONNECTION=fm-remote-secondmate` and agy uses its file-based token store rather than probing a desktop keyring the host lacks.
-Sign agy in on that host once (the token lives under `~/.gemini/antigravity-cli/`); `agy models` on the host must list the pinned model, and `config/agy-accounts` does not apply to a remote second mate.
+Sign agy in on that host once (the token lives under `~/.gemini/antigravity-cli/`) and run `agy` interactively once as that user to complete its first-run onboarding (color scheme, Terms of Service and data use), which the launch never answers and which otherwise fails the launch with a "first-run onboarding" error; `agy models` on the host must list the pinned model, and `config/agy-accounts` does not apply to a remote second mate.
 
 ## Provision a route
 

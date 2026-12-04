@@ -46,6 +46,8 @@ When `config/agy-accounts` is declared, every `agy` ship or scout spawn must pas
 
 `bin/fm-remote-secondmate-control.sh` accepts `agy` as a remote secondmate harness; the host-local spawn it drives is the ordinary agy secondmate path, so trust pre-registration, the home's `.agents/hooks.json`, the session lock, and rendered-tail busy classification apply unchanged.
 The host's Herdr server carries no `SSH_CONNECTION`, so that launch sets `SSH_CONNECTION=fm-remote-secondmate` itself and agy uses its file-based token store (`Using file-based token storage because SSH session detected`) instead of probing a desktop keyring a headless Linux host lacks.
+A host whose agy has never run interactively parks on a first-run wizard (color scheme, then Terms of Service and data use) that covers the TUI while the brief runs behind it, so no `esc to cancel` row ever renders (observed on agy 1.5.24, Linux aarch64).
+The spawn gate never answers that consent; it fails early with a "first-run onboarding" reason, and the operator completes the wizard once as that user on that host.
 The signed-in token file under `~/.gemini/antigravity-cli/` on that host is the operator's one-time setup, and `config/agy-accounts` stays local-only.
 
 ## Detection
