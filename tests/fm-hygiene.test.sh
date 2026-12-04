@@ -9,19 +9,22 @@ tmp=$(cd "$tmp" && pwd -P)
 trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+ORIG_PATH=$PATH
 GOCACHE=$(go env GOCACHE); GOPATH=$(go env GOPATH); export GOCACHE GOPATH
 export HOME="$tmp/user"
 unset TREEHOUSE_ROOT FM_TREEHOUSE_ROOT_OVERRIDE NM_HOME TASKS_AXI_BACKEND FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE
 
 HM="$tmp/home"
 AR="$tmp/archive"
+SCR="$tmp/scratch"
 POOL="$HOME/.treehouse/demo-abc"
 RUNNER="$tmp/actions-runner-a"
 mkdir -p "$HM/state" "$HM/data" "$HM/config" "$tmp/stubs" "$POOL/1/demo" "$POOL/2/demo" "$POOL/3/demo" \
   "$RUNNER/_work/repo/.gocache" "$RUNNER/_work/repo/.gomodcache/m" "$RUNNER/bin" \
   "$HOME/.no-mistakes/evidence/OLDDONE" "$HOME/.no-mistakes/evidence/OLDLIVE" "$HOME/.no-mistakes/evidence/NEWDONE" \
   "$HM/data/finished/shots" "$HM/data/queued" "$HM/data/live" \
-  "$AR/data-1/finished/simbuild" "$AR/data-1/queued/build"
+  "$AR/data-1/finished/simbuild" "$AR/data-1/queued/build" \
+  "$SCR/dead/scratchpad" "$SCR/live/scratchpad" "$SCR/fresh/scratchpad" "$SCR/pinned/scratchpad"
 
 cat > "$HOME/.treehouse/demo-abc/treehouse-state.json" <<JSON
 {"worktrees":[{"name":"1","path":"$POOL/1/demo"},{"name":"2","path":"$POOL/2/demo"},{"name":"3","path":"$POOL/3/demo"}]}
@@ -43,6 +46,34 @@ SH
 cat > "$tmp/stubs/ps" <<SH
 #!/usr/bin/env bash
 [ ! -e "$tmp/worker" ] || echo "$RUNNER/bin/Runner.Worker"
+[ ! -e "$tmp/scratchlive" ] || echo "bash $SCR/live/run.sh"
+SH
+printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/stubs/lsof"
+# Tool caches: stubs only, so no real npm, go, or brew cache is read or cleaned. go passes everything else through.
+TC="$tmp/toolcache"; REAL_GO=$(command -v go)
+mkdir -p "$TC/npm/_cacache" "$TC/go" "$TC/brew"
+for d in npm/_cacache go brew; do echo blob > "$TC/$d/blob"; done
+cat > "$tmp/stubs/npm" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  "config get cache") echo "$TC/npm" ;;
+  "cache clean --force") echo "npm \$*" >> "$tmp/tools.log"; rm -rf "$TC/npm/_cacache" ;;
+esac
+SH
+cat > "$tmp/stubs/go" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  "env GOCACHE") echo "$TC/go" ;;
+  "clean -cache") echo "go \$*" >> "$tmp/tools.log"; rm -rf "$TC/go" ;;
+  *) exec "$REAL_GO" "\$@" ;;
+esac
+SH
+cat > "$tmp/stubs/brew" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  "--cache") echo "$TC/brew" ;;
+  "cleanup --prune=all") echo "brew \$*" >> "$tmp/tools.log"; rm -rf "$TC/brew" ;;
+esac
 SH
 chmod +x "$tmp/stubs/"*
 export STUB_LOG="$tmp/treehouse.log" PATH="$tmp/stubs:$PATH"
@@ -61,7 +92,10 @@ for run in OLDDONE OLDLIVE NEWDONE; do echo log > "$HOME/.no-mistakes/evidence/$
 touch -t 202601010000 "$HOME/.no-mistakes/evidence/OLD"*/log "$HOME/.no-mistakes/evidence/OLD"*
 echo o > "$AR/data-1/finished/simbuild/o"
 echo o > "$AR/data-1/queued/build/o"
-printf 'runner-work-root %s\narchive-dir %s\n' "$RUNNER/_work" "$AR" > "$HM/config/hygiene"
+printf 'runner-work-root %s\narchive-dir %s\nscratch-root %s\n' "$RUNNER/_work" "$AR" "$SCR" > "$HM/config/hygiene"
+for n in dead live fresh pinned; do head -c 8192 /dev/zero > "$SCR/$n/scratchpad/big.bin"; done
+touch -t 202001010000 "$SCR/dead/scratchpad/big.bin" "$SCR/dead/scratchpad" "$SCR/dead" "$SCR/live/scratchpad/big.bin" "$SCR/live/scratchpad" "$SCR/live" "$SCR/pinned/scratchpad/big.bin" "$SCR/pinned/scratchpad" "$SCR/pinned"
+touch "$tmp/scratchlive"
 printf 'internal / 20\nexternal /Volumes/Nope 3\n' > "$HM/config/disk-thresholds"
 
 hygiene() { FM_HOME="$HM" bash "$ROOT/bin/fm-hygiene.sh" "$@"; }
@@ -92,6 +126,16 @@ has "$tmp/dry" 'skip evidence queued: task not done'
 has "$tmp/dry" 'skip evidence live: task record still live'
 has "$tmp/dry" "offer build output $AR/data-1/finished/simbuild size="
 ! grep -q 'queued/build' "$tmp/dry" || fail "build output of a queued task offered"
+# worker scratch: only a dead, idle, unkept session is offered
+has "$tmp/dry" "would remove scratch $SCR/dead size="
+has "$tmp/dry" "skip scratch $SCR/live: live session (a process uses it)"
+has "$tmp/dry" "skip scratch $SCR/fresh: changed within 120 min"
+# tool caches are listed with their size and cleaner, and nothing is cleaned in a dry run
+has "$tmp/dry" "would clean cache npm $TC/npm/_cacache size="
+has "$tmp/dry" "would clean cache go $TC/go size="
+has "$tmp/dry" "would clean cache brew $TC/brew size="
+[ ! -e "$tmp/tools.log" ] || fail "dry run ran a cache cleaner"
+[ -d "$SCR/dead" ] || fail "dry run removed scratch"
 
 touch "$tmp/worker"
 hygiene sweep > "$tmp/busy"
@@ -99,11 +143,17 @@ has "$tmp/busy" "skip cache $RUNNER/_work/repo/.gocache: its runner has a job ru
 rm "$tmp/worker"
 
 # keep list: nothing under or above a kept path goes
-printf '%s\n%s\n' "$RUNNER/_work/repo/.gocache/obj" "$POOL/1" > "$HM/config/hygiene-keep"
+printf '%s\n%s\n%s\n' "$RUNNER/_work/repo/.gocache/obj" "$POOL/1" "$SCR/pinned" > "$HM/config/hygiene-keep"
 hygiene sweep --yes > "$tmp/kept"
 has "$tmp/kept" "skip slot demo-abc/1 $POOL/1/demo: kept by keep list"
 has "$tmp/kept" "skip cache $RUNNER/_work/repo/.gocache: kept by keep list"
 [ -d "$POOL/1/demo" ] && [ -f "$RUNNER/_work/repo/.gocache/obj" ] || fail "kept path removed"
+has "$tmp/kept" "skip scratch $SCR/pinned: kept by keep list"
+has "$tmp/kept" "removed scratch $SCR/dead size="
+[ ! -e "$SCR/dead" ] || fail "dead scratch not removed"
+[ -d "$SCR/live" ] && [ -d "$SCR/fresh" ] && [ -d "$SCR/pinned" ] || fail "live, recent, or kept scratch removed"
+has "$tmp/kept" "cleaned cache npm $TC/npm/_cacache size="
+for c in "npm cache clean --force" "go clean -cache" "brew cleanup --prune=all"; do has "$tmp/tools.log" "$c"; done
 [ ! -e "$RUNNER/_work/repo/.gomodcache" ] || fail "read-only module cache not removed"
 [ ! -e "$HOME/.no-mistakes/evidence/OLDDONE" ] || fail "old run evidence not removed"
 [ -d "$HOME/.no-mistakes/evidence/OLDLIVE" ] || fail "active run evidence removed"
@@ -123,7 +173,7 @@ hygiene sweep --yes --archive-builds > "$tmp/all"
 # an unmounted archive keeps the originals
 mkdir -p "$HM/data/finished/again"
 echo x > "$HM/data/finished/again/x"
-printf 'runner-work-root %s\narchive-dir /Volumes/fm-no-such-volume/a\n' "$RUNNER/_work" > "$HM/config/hygiene"
+printf 'runner-work-root %s\narchive-dir /Volumes/fm-no-such-volume/a\nscratch-root %s\n' "$RUNNER/_work" "$SCR" > "$HM/config/hygiene"
 hygiene sweep --yes > "$tmp/noarchive"
 has "$tmp/noarchive" 'skip evidence finished: archive volume /Volumes/fm-no-such-volume is not mounted'
 [ -f "$HM/data/finished/again/x" ] || fail "originals removed without an archive"
@@ -132,8 +182,34 @@ has "$tmp/noarchive" 'skip evidence finished: archive volume /Volumes/fm-no-such
 echo 'typo /x' >> "$HM/config/hygiene"
 ! hygiene sweep --yes >/dev/null 2>&1 || fail "swept with a bad config"
 [ -f "$HM/data/finished/again/x" ] || fail "removed with a bad config"
-rm "$tmp/stubs/ps"
+rm "$tmp/stubs/ps" "$tmp/stubs/lsof"
 PATH=${PATH#"$tmp/stubs:"}
+
+# Slots classified by the real treehouse, not a stub: a clean idle pool copy is listed and removed.
+# Capability-skipped when treehouse is not installed. npm, go, and brew stay stubbed, and the scratch root is empty.
+if REAL_TH=$(PATH="$ORIG_PATH" command -v treehouse 2>/dev/null) && [ -n "$REAL_TH" ]; then
+  rm -f "$tmp/stubs/treehouse"
+  PATH="$tmp/stubs:$PATH"
+  TH="$tmp/realth"; mkdir -p "$TH/noscratch"
+  (
+    cd "$TH" && git init -q --bare origin.git && git clone -q origin.git repo 2>/dev/null && cd repo &&
+      git checkout -q -b main && git -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m init &&
+      git push -q origin main 2>/dev/null && TREEHOUSE_ROOT="$TH/pool" "$REAL_TH" init >/dev/null 2>&1 &&
+      echo exit | TREEHOUSE_ROOT="$TH/pool" "$REAL_TH" get >/dev/null 2>&1
+  ) || fail "could not prepare the real treehouse pool"
+  printf 'archive-dir %s\nscratch-root %s\n' "$AR" "$TH/noscratch" > "$HM/config/hygiene"
+  slot=$(find "$TH/pool/.treehouse" -mindepth 2 -maxdepth 2 -type d | head -1)
+  [ -d "$slot" ] || fail "real treehouse made no slot"
+  hygiene sweep --treehouse-root "$TH/pool" > "$tmp/realdry"
+  has "$tmp/realdry" "would remove slot "
+  has "$tmp/realdry" "$slot"
+  [ -d "$slot" ] || fail "dry run removed the real slot"
+  hygiene sweep --yes --treehouse-root "$TH/pool" > "$tmp/realyes"
+  has "$tmp/realyes" "removed slot "
+  [ ! -d "$slot" ] || fail "real treehouse slot not removed"
+else
+  echo "SKIP: treehouse is not installed; real slot classification not exercised"
+fi
 
 # alarms and the watcher's early warning, against a fake df
 # shellcheck source=bin/fm-timeout-lib.sh
@@ -156,6 +232,27 @@ free 16
 [ "$(alarms)" = "$(printf 'near\t/')" ] || fail "alarms inside the margin: $(alarms)"
 free 17
 [ -z "$(alarms)" ] || fail "alarms clear of the margin: $(alarms)"
+
+# One ladder: with no internal line the alarm is the spawn floor plus the kept minimum, read from config/lane-capacity.
+rm "$WH/config/disk-thresholds"
+free 14
+[ "$(alarms)" = "$(printf 'low\t/\t/ free 14.0GB, under 15GB')" ] || fail "default alarm is floor 10 + kept 5: $(alarms)"
+printf '4\nmin-disk-gb 20 # floor\n' > "$WH/config/lane-capacity"
+free 24
+[ "$(alarms)" = "$(printf 'low\t/\t/ free 24.0GB, under 25GB')" ] || fail "alarm must follow the spawn floor: $(alarms)"
+printf 'internal auto\n' > "$WH/config/disk-thresholds"
+[ "$(alarms)" = "$(printf 'low\t/\t/ free 24.0GB, under 25GB')" ] || fail "internal auto must use the derived alarm: $(alarms)"
+printf 'internal / 15\n' > "$WH/config/disk-thresholds"
+[ -z "$(alarms)" ] || fail "an explicit internal line must win: $(alarms)"
+printf '4\nmin-disk-gb 7.5\n' > "$WH/config/lane-capacity"
+rm "$WH/config/disk-thresholds"
+free 12
+[ "$(alarms)" = "$(printf 'low\t/\t/ free 12.0GB, under 13GB')" ] || fail "a fractional floor rounds the alarm up: $(alarms)"
+printf '4\nmin-disk-gb lots\n' > "$WH/config/lane-capacity"
+free 14
+[ "$(alarms)" = "$(printf 'low\t/\t/ free 14.0GB, under 15GB')" ] || fail "a malformed floor falls back to the default: $(alarms)"
+rm "$WH/config/lane-capacity"
+printf 'internal / 15\nexternal /Volumes/Nope 3\n' > "$WH/config/disk-thresholds"
 
 # watch_once <free-gb>: one due disk check by the real watcher; prints how many
 # disk warnings it has queued so far.

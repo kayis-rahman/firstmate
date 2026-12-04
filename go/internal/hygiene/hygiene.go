@@ -85,12 +85,16 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) i
 			return 2
 		}
 	}
-	e.thresholds = ParseThresholds(filepath.Join(e.config, "disk-thresholds"))
+	alarm, err := strconv.ParseInt(getenv("FM_DISK_ALARM_GB"), 10, 64)
+	if err != nil || alarm < 0 {
+		fmt.Fprintln(stderr, "fm-hygiene: FM_DISK_ALARM_GB is not set; run it through bin/fm-hygiene.sh")
+		return 2
+	}
+	e.thresholds = ParseThresholds(filepath.Join(e.config, "disk-thresholds"), alarm)
 	if cmd == "alarms" {
 		e.alarms()
 		return 0
 	}
-	var err error
 	if e.userHome == "" {
 		err = errors.New("HOME is not set")
 	}
@@ -225,8 +229,11 @@ func (e *env) sweep() {
 	fmt.Fprintln(e.out, "=== fm-hygiene sweep"+mode+" ===")
 	fmt.Fprintln(e.out, "-- treehouse --")
 	e.sweepSlots()
+	fmt.Fprintln(e.out, "-- scratch --")
+	e.sweepScratch()
 	fmt.Fprintln(e.out, "-- caches --")
 	e.sweepCaches()
+	e.sweepToolCaches()
 	fmt.Fprintln(e.out, "-- no-mistakes evidence --")
 	e.sweepEvidence()
 	fmt.Fprintln(e.out, "-- evidence --")

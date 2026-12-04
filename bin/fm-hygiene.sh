@@ -25,6 +25,16 @@
 #                     disposable (idle, unleased, clean, merged), and it holds no
 #                     untracked video. Removal is "treehouse destroy <path>
 #                     --yes" with no --include-* flag, so treehouse decides.
+#   scratch           worker session folders under /private/tmp/claude-<uid>/s
+#                     (scratch-root overrides) whose session is no longer live:
+#                     no process names the folder in its command line or working
+#                     directory and nothing in it changed within
+#                     scratch-idle-minutes (default 120). Videos move to the
+#                     archive like any other removal.
+#   tool caches       the npm cache, the Go build cache, and the Homebrew
+#                     download cache, each cleaned with the tool's own command
+#                     (npm cache clean --force, go clean -cache, brew cleanup
+#                     --prune=all) and listed with its size first.
 #   runner caches     .gocache and .gomodcache folders under the runner work
 #                     roots, never while that runner has a Runner.Worker.
 #   run evidence      no-mistakes evidence folders untouched for longer than the
@@ -44,12 +54,13 @@
 #
 # Config under $FM_HOME/config (all optional; docs/configuration.md "Disk
 # hygiene thresholds"):
-#   disk-thresholds   internal <mount-path> <gb>   (absent: / 15)
+#   disk-thresholds   internal <mount-path> <gb>   (absent or "internal auto": / at the spawn floor
+#                                                   plus the 5 GB kept minimum, bin/fm-disk-limits-lib.sh)
 #                     external <mount-path> <gb>   (absent: /Volumes/Mac Extended 5)
 #                     internal-threshold-gb <n>    (compat: threshold for /)
 #                     external-volumes: <path> <gb> (compat)
 #   hygiene           runner-work-root, archive-dir, evidence-dir,
-#                     evidence-max-age-days
+#                     evidence-max-age-days, scratch-root, scratch-idle-minutes
 #   hygiene-keep      one path per line that sweep never touches
 set -eu
 
@@ -57,6 +68,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CODE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 export FM_ROOT_OVERRIDE="${FM_ROOT_OVERRIDE:-$CODE_ROOT}"
 export FM_HOME="${FM_HOME:-$FM_ROOT_OVERRIDE}"
+
+# The disk limits have one owner; the Go helper receives the derived alarm default.
+# shellcheck source=bin/fm-disk-limits-lib.sh
+. "$SCRIPT_DIR/fm-disk-limits-lib.sh"
+FM_DISK_ALARM_GB="$(fm_disk_alarm_gb "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}")"
+export FM_DISK_ALARM_GB
 
 BIN="$CODE_ROOT/bin/go-pilot/hygiene"
 if [ ! -x "$BIN" ] || [ -n "$(find "$CODE_ROOT/go/cmd/fm-hygiene" "$CODE_ROOT/go/internal/hygiene" -newer "$BIN" 2>/dev/null)" ]; then

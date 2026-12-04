@@ -4065,21 +4065,28 @@ Absent means `off`, and any other value behaves as `off` with one notice.
 
 ## Disk hygiene thresholds
 
+The free-disk limits form one ladder owned by `bin/fm-disk-limits-lib.sh`, so they cannot drift apart:
+
+- the kept minimum, 5 GB, is the free space `bin/fm-capacity.sh` always keeps;
+- the spawn floor is `min-disk-gb` in [`config/lane-capacity`](#lane-capacity-configlane-capacity), 10 GB when unset, below which `bin/fm-capacity.sh` admits no new lane;
+- the hygiene alarm is the spawn floor plus the kept minimum, 15 GB by default, so `bin/fm-hygiene.sh` warns before spawns are refused and moves with the floor.
+
 `config/disk-thresholds` is an optional local, gitignored file controlling `bin/fm-hygiene.sh` alarms:
 
 ```
-internal / 15
+internal auto
 external /Volumes/Mac\ Extended 5
 ```
 
 Fields: a line is usually `<role> <mount-path> <gb>`, where role is `internal` or `external`; compatible aliases and a bare `<mount-path> <gb>` line (with no role) are also accepted.
+`internal auto`, or no internal line, uses the derived alarm above, and an explicit `internal / <gb>` pins it instead.
 Compatibility aliases and quoting rules are documented in the header of `bin/fm-hygiene.sh`.
-Defaults when absent: internal `/` at 15 GB, external `/Volumes/Mac Extended` at 5 GB.
+Defaults when absent: internal `/` at the derived alarm, external `/Volumes/Mac Extended` at 5 GB.
 
 While the file exists, the home's watcher also warns the supervisor once when a listed mount drops under its threshold, and again only after the mount has recovered; without the file it never checks.
 `bin/fm-watch.sh`'s header owns that wake and `bin/fm-hygiene.sh`'s the recovery margin.
 These thresholds only warn.
-To hold new spawns, set a lower floor with `min-disk-gb` and `admit-spawns disk` in [`config/lane-capacity`](#lane-capacity-configlane-capacity).
+To hold new spawns, set the floor with `min-disk-gb` and `admit-spawns disk` in [`config/lane-capacity`](#lane-capacity-configlane-capacity); the alarm follows it.
 
 Nothing sweeps automatically: files are removed only by an explicit `bin/fm-hygiene.sh sweep --yes`.
 
@@ -4095,11 +4102,16 @@ runner-work-root /Volumes/Mac\ Extd/actions-runner-work
 archive-dir /Volumes/Mac\ Extd/firstmate-archive
 evidence-dir ~/.no-mistakes/evidence
 evidence-max-age-days 2
+scratch-root /private/tmp/claude-501/s
+scratch-idle-minutes 120
 ```
 
 `runner-work-root` may repeat and names GitHub Actions runner work folders whose `.gocache` and `.gomodcache` are removed only while that runner has no `Runner.Worker` process.
 `archive-dir` is the external archive that receives one tar per finished task; an absent or unmounted archive keeps every item that needs it.
 `evidence-max-age-days` ages no-mistakes evidence folders; runs that no-mistakes does not report as completed, failed, or cancelled are never removed.
+`scratch-root` is the parent of worker session scratch folders, by default `/private/tmp/claude-<uid>/s`.
+A session folder is removed only when its session is no longer live: no process names the folder in its command line or working directory, and nothing in it changed within `scratch-idle-minutes`.
+Videos inside a removed folder move to the archive first, like any other removal.
 Defaults when absent: the values above.
 
 `config/hygiene-keep` lists one path per line that the sweep never touches, including everything below it:
@@ -4109,6 +4121,8 @@ Defaults when absent: the values above.
 /Volumes/Mac\ Extd/AndroidDev-wool
 /Volumes/Mac\ Extd/swing-trade-research
 ```
+
+The npm cache, the Go build cache, and the Homebrew download cache are listed with their size and cleaned with each tool's own command (`npm cache clean --force`, `go clean -cache`, `brew cleanup --prune=all`); a kept path is never cleaned.
 
 Treehouse slots of every pool under the treehouse root go only through `treehouse destroy <path> --yes` without any `--include-*` flag, and only when no task record names the slot.
 Finished-task data folders (done or gone from the backlog, no `state/<id>.meta`) are packed except their top-level `.md` files into one verified tar in the archive.

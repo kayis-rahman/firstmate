@@ -162,7 +162,7 @@
 #             inside WSL the load is at least the Windows host CPU share
 #     disk    per filesystem (the home's, then each one holding a worktree),
 #             floor((free - kept - young x F_disk) / F_disk), kept min-disk-gb
-#             else 10 GB
+#             else 10 GB (fm-disk-limits-lib.sh owns the default and the 5 GB kept minimum)
 #     ceiling max-lanes minus this machine's lanes
 #   never below 0. Memory is the one probe the budget cannot do without: with
 #   no memory reading it never admits on cpu alone, the budget is the static
@@ -249,7 +249,9 @@ PUBLISHED="$STATE/lane-capacity.json"
 PROC_ROOT=${FM_PROC_ROOT_OVERRIDE:-/proc}
 
 MEM_FREE_MIN_PCT=10
-DISK_FREE_MIN_MB=5120
+# shellcheck source=bin/fm-disk-limits-lib.sh
+. "$SCRIPT_DIR/fm-disk-limits-lib.sh"
+DISK_FREE_MIN_MB=$((FM_DISK_KEPT_MIN_GB * 1024))
 LANE_FOOTPRINT_GB=1
 QUOTA_TIMEOUT=5
 BOOTS_KEPT=10
@@ -796,7 +798,7 @@ def dur: if . == null then "?" elif . >= 86400 then "\(. / 86400 | floor)d" elif
    then ([$loadavg, ($h.cpu_pct / 100 * $cores)] | nn | max) else $loadavg end) as $cpu_load
 | (if $cores == null or $cpu_load == null then null
    else (($cores * 0.85 - $cpu_load - $young * $fp.cpu_cores) / $fp.cpu_cores | floor) end) as $cpu_open
-| ($cfg.min_disk // 10) as $min_disk
+| ($cfg.min_disk // $cfg.min_disk_default) as $min_disk
 | ($disks | map(. + {open: ((.free_gb - $min_disk - $young * $fp.disk_gb) / $fp.disk_gb | floor)})) as $dopen
 | (if ($dopen | length) == 0 then null else ($dopen | min_by(.open)) end) as $dbind
 | (if $cfg.max_lanes != null then $cfg.max_lanes - $mlanes else null end) as $ceil_open
@@ -1046,9 +1048,9 @@ auto_budget() {
   fi
 
   cfg=$(jq -cn --arg max_lanes "$max_lanes" --arg min_avail "$min_avail_gb" --arg min_disk "$min_disk_gb" \
-    --arg max_load1 "$max_load1" --arg gpu_min "$min_gpu_free_gb" '
+    --arg max_load1 "$max_load1" --arg gpu_min "$min_gpu_free_gb" --arg disk_default "$FM_DISK_SPAWN_FLOOR_DEFAULT_GB" '
     def num: if . == "" then null else tonumber end;
-    {max_lanes: ($max_lanes | num), min_avail: ($min_avail | num), min_disk: ($min_disk | num), max_load1: ($max_load1 | num),
+    {max_lanes: ($max_lanes | num), min_avail: ($min_avail | num), min_disk: ($min_disk | num), min_disk_default: ($disk_default | tonumber), max_load1: ($max_load1 | num),
      gpu_min: ($gpu_min | num)}')
   vit=$(jq -cn --arg load5 "$LV_LOAD5" --arg c10 "$LV_PSI_CPU10" --arg m10 "$LV_PSI_MEM10" --arg m60 "$LV_PSI_MEM60" \
     --arg mf10 "$LV_PSI_MEMFULL10" --arg io10 "$LV_PSI_IO10" --arg io60 "$LV_PSI_IO60" --arg swapin "$LV_SWAPIN" \

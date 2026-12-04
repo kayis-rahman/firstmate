@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func put(t *testing.T, path, content string) {
@@ -22,11 +23,51 @@ func TestParseThresholds(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "disk-thresholds")
 	put(t, f, "# c\ninternal / 15\nexternal /Volumes/Mac Extd 5\nexternal \"/Volumes/A B\" 6\n/x 7\ninternal-threshold-gb 9\nexternal /nogb\n")
 	want := []Threshold{{"/", 15}, {"/Volumes/Mac Extd", 5}, {"/Volumes/A B", 6}, {"/x", 7}, {"/", 9}}
-	if got := ParseThresholds(f); !reflect.DeepEqual(got, want) {
+	if got := ParseThresholds(f, 15); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
-	if got := ParseThresholds(f + ".absent"); len(got) != 2 || got[1].Mount != "/Volumes/Mac Extended" {
+	if got := ParseThresholds(f+".absent", 15); len(got) != 2 || got[0].GB != 15 || got[1].Mount != "/Volumes/Mac Extended" {
 		t.Fatalf("defaults: %v", got)
+	}
+	// The internal default is the caller's alarm, not a constant.
+	if got := ParseThresholds(f+".absent", 25); got[0] != (Threshold{"/", 25}) {
+		t.Fatalf("derived default: %v", got)
+	}
+	put(t, f, "internal auto\nexternal /Volumes/X 4\n")
+	if got := ParseThresholds(f, 25); !reflect.DeepEqual(got, []Threshold{{"/", 25}, {"/Volumes/X", 4}}) {
+		t.Fatalf("auto: %v", got)
+	}
+	put(t, f, "internal / 7\n")
+	if got := ParseThresholds(f, 25); !reflect.DeepEqual(got, []Threshold{{"/", 7}}) {
+		t.Fatalf("explicit wins: %v", got)
+	}
+	put(t, f, "external /Volumes/X 4\n")
+	if got := ParseThresholds(f, 25); !reflect.DeepEqual(got, []Threshold{{"/Volumes/X", 4}}) {
+		t.Fatalf("external only: %v", got)
+	}
+}
+
+func TestScratchVerdict(t *testing.T) {
+	now := time.Now()
+	old, fresh := now.Add(-24*time.Hour), now.Add(-5*time.Minute)
+	dir := "/tmp/claude-1/s/111"
+	live := "bash /tmp/claude-1/s/222/run.sh\nn/tmp/claude-1/s/333/scratchpad\n"
+	for name, tc := range map[string]struct {
+		live  string
+		last  time.Time
+		from  string
+		stays string
+	}{
+		"dead and idle":      {live, old, "", ""},
+		"process names it":   {live + "sleep /tmp/claude-1/s/111/x", old, "", "live session (a process uses it)"},
+		"cwd names it":       {live + "\nn/tmp/claude-1/s/111/scratchpad", old, "", "live session (a process uses it)"},
+		"changed recently":   {live, fresh, "", "changed within 120 min"},
+		"sweep runs from it": {live, old, dir + "/scratchpad", "running from it"},
+		"another session":    {live, old, "/tmp/claude-1/s/222", ""},
+	} {
+		if got := ScratchVerdict(dir, tc.live, tc.last, 120*time.Minute, now, tc.from); got != tc.stays {
+			t.Errorf("%s: got %q want %q", name, got, tc.stays)
+		}
 	}
 }
 
@@ -37,12 +78,16 @@ func TestSettings(t *testing.T) {
 	if err != nil || s.EvidenceMaxAge != 2 || s.ArchiveDir != "/Volumes/Mac Extd/firstmate-archive" {
 		t.Fatalf("defaults: %+v %v", s, err)
 	}
-	put(t, f, "runner-work-root /Volumes/Mac Extd/work\narchive-dir ~/a\nevidence-max-age-days 5\n")
+	if s.ScratchIdleMin != 120 || s.ScratchRoot != "" {
+		t.Fatalf("scratch defaults: %+v", s)
+	}
+	put(t, f, "runner-work-root /Volumes/Mac Extd/work\narchive-dir ~/a\nevidence-max-age-days 5\nscratch-root /tmp/s\nscratch-idle-minutes 30\n")
 	s, err = LoadSettings(f, d, "")
-	if err != nil || !reflect.DeepEqual(s.RunnerRoots, []string{"/Volumes/Mac Extd/work"}) || s.ArchiveDir != d+"/a" || s.EvidenceMaxAge != 5 {
+	if err != nil || !reflect.DeepEqual(s.RunnerRoots, []string{"/Volumes/Mac Extd/work"}) || s.ArchiveDir != d+"/a" || s.EvidenceMaxAge != 5 ||
+		s.ScratchRoot != "/tmp/s" || s.ScratchIdleMin != 30 {
 		t.Fatalf("%+v %v", s, err)
 	}
-	for _, bad := range []string{"archive-dir relative", "typo /x", "evidence-max-age-days x"} {
+	for _, bad := range []string{"archive-dir relative", "typo /x", "evidence-max-age-days x", "scratch-idle-minutes -1", "scratch-root rel"} {
 		put(t, f, bad+"\n")
 		if _, err := LoadSettings(f, d, ""); err == nil {
 			t.Errorf("accepted %q", bad)

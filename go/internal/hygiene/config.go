@@ -25,7 +25,9 @@ type Settings struct {
 	RunnerRoots    []string
 	ArchiveDir     string
 	EvidenceDir    string
-	EvidenceMaxAge int // days
+	EvidenceMaxAge int    // days
+	ScratchRoot    string // worker scratch parent; "" means the per-user default
+	ScratchIdleMin int    // a scratch folder changed within this many minutes is live
 }
 
 var digits = regexp.MustCompile(`^[0-9]+$`)
@@ -47,10 +49,13 @@ func unquote(m string) string {
 }
 
 // ParseThresholds reads config/disk-thresholds with its compatibility forms.
-func ParseThresholds(path string) []Threshold {
+// alarm is the internal disk default (bin/fm-disk-limits-lib.sh owns it: the
+// spawn floor plus the kept minimum), used when the file is absent, has no
+// internal line, or says "internal auto".
+func ParseThresholds(path string, alarm int64) []Threshold {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return []Threshold{{"/", 15}, {"/Volumes/Mac Extended", 5}}
+		return []Threshold{{"/", alarm}, {"/Volumes/Mac Extended", 5}}
 	}
 	var out []Threshold
 	add := func(mount, gb string) {
@@ -73,6 +78,10 @@ func ParseThresholds(path string) []Threshold {
 		mount = unquote(mount)
 		switch first {
 		case "internal":
+			if rest == "auto" {
+				out = append(out, Threshold{"/", alarm})
+				continue
+			}
 			if mount == "" {
 				mount = "/"
 			}
@@ -88,7 +97,7 @@ func ParseThresholds(path string) []Threshold {
 		}
 	}
 	if len(out) == 0 {
-		out = []Threshold{{"/", 15}}
+		out = []Threshold{{"/", alarm}}
 	}
 	return out
 }
@@ -131,6 +140,7 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		ArchiveDir:     "/Volumes/Mac Extd/firstmate-archive",
 		EvidenceDir:    filepath.Join(nmHome, "evidence"),
 		EvidenceMaxAge: 2,
+		ScratchIdleMin: 120,
 	}
 	lines, err := configLines(path)
 	if err != nil {
@@ -141,12 +151,16 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		if i := strings.IndexAny(line, " \t"); i >= 0 {
 			key, val = line[:i], unquote(strings.TrimSpace(line[i:]))
 		}
-		if key == "evidence-max-age-days" {
+		if key == "evidence-max-age-days" || key == "scratch-idle-minutes" {
 			n, err := strconv.Atoi(val)
 			if err != nil || n < 0 {
 				return s, fmt.Errorf("%s: invalid line: %s", path, line)
 			}
-			s.EvidenceMaxAge = n
+			if key == "scratch-idle-minutes" {
+				s.ScratchIdleMin = n
+			} else {
+				s.EvidenceMaxAge = n
+			}
 			continue
 		}
 		p := expandHome(val, home)
@@ -160,6 +174,8 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 			s.ArchiveDir = p
 		case "evidence-dir":
 			s.EvidenceDir = p
+		case "scratch-root":
+			s.ScratchRoot = p
 		default:
 			return s, fmt.Errorf("%s: unknown setting: %s", path, key)
 		}

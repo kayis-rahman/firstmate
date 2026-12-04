@@ -119,7 +119,7 @@ Known differences from the shell path:
 | bin/fm-browser-booking.sh | 271 | executed | helper | shell |
 | bin/fm-busy-event.sh | 422 | executed | helper | shell |
 | bin/fm-busy-lib.sh | 1344 | sourced | library | shell |
-| bin/fm-capacity.sh | 1392 | executed | helper | shell |
+| bin/fm-capacity.sh | 1412 | executed | helper | shell |
 | bin/fm-captain-hold.sh | 2493 | executed | later-ops | shell |
 | bin/fm-cd-pretool-check.sh | 208 | executed | helper | shell |
 | bin/fm-check-lib.sh | 74 | sourced | library | shell |
@@ -147,6 +147,7 @@ Known differences from the shell path:
 | bin/fm-devin-config.sh | 59 | executed | helper | shell |
 | bin/fm-discord-front-desk-gate.sh | 38 | executed | helper | ported (full parity) |
 | bin/fm-discord-poll.sh | 38 | executed | helper | shell |
+| bin/fm-disk-limits-lib.sh | 25 | sourced | library | shell |
 | bin/fm-dispatch-resolve.sh | 831 | executed | helper | shell |
 | bin/fm-doc-audience-check.sh | 269 | executed | helper | shell |
 | bin/fm-dod-lib.sh | 1234 | sourced | library | shell |
@@ -186,7 +187,7 @@ Known differences from the shell path:
 | bin/fm-hook-host-lib.sh | 36 | sourced | library | shell |
 | bin/fm-host-mirror.sh | 334 | executed | helper | shell |
 | bin/fm-housekeeping.sh | 247 | executed | helper | shell |
-| bin/fm-hygiene.sh | 349 | executed | helper | shell |
+| bin/fm-hygiene.sh | 93 | executed | helper | shell |
 | bin/fm-image-gen.sh | 5 | executed | helper | direct-go (pre-existing) |
 | bin/fm-inactive-reconcile.sh | 871 | executed | helper | shell |
 | bin/fm-inbox.sh | 1190 | executed | later-ops | shell |
