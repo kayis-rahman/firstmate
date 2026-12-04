@@ -10,18 +10,22 @@ Balance hints come from successful Ubuntu CI samples; `tests/fm-test-ci-timings.
 The concurrent isolation proof in [fm-test-isolation-proof.md](fm-test-isolation-proof.md) establishes concurrency safety, not serial CI duration.
 Local timings are not interchangeable with CI timings: platform and machine load can affect each script differently and change their relative weights.
 
-The committed table records the slowest successful `duration_ms` per `tests/*.test.sh` across green main CI runs [43359484992](https://github.com/kunchenguid/firstmate/actions/runs/43359484992), [43331691300](https://github.com/kunchenguid/firstmate/actions/runs/43331691300), and [43209319634](https://github.com/kunchenguid/firstmate/actions/runs/43209319634), refreshed 2026-11-13; its header owns the proportional split-file exceptions added after that refresh.
+The committed table records the median successful `duration_ms` per `tests/*.test.sh` across green main CI runs [47097184207](https://github.com/kunchenguid/firstmate/actions/runs/47097184207), [47088910373](https://github.com/kunchenguid/firstmate/actions/runs/47088910373), [47083511760](https://github.com/kunchenguid/firstmate/actions/runs/47083511760), [46952505319](https://github.com/kunchenguid/firstmate/actions/runs/46952505319), [46917905059](https://github.com/kunchenguid/firstmate/actions/runs/46917905059), [46836205214](https://github.com/kunchenguid/firstmate/actions/runs/46836205214), and [46804713521](https://github.com/kunchenguid/firstmate/actions/runs/46804713521), refreshed 2026-12-03.
+Each script contributes one successful sample per run.
+Any entry that is not one of those medians is named in the file's own header, together with the refresh it waits for.
 Failed or cancelled scripts are ignored, so a timeout does not become a packing weight.
-Observed maxima provide conservative packing weights, not an upper bound on future durations.
+The median is a packing weight, not an upper bound on future durations.
 A passing coverage guard does not establish a healthy job duration; refresh the table from uploaded timing artifacts when a member grows or the lane gains scripts.
 
-The native-Windows-only `tests/fm-pi-windows-shell-invocation.test.sh` retains a separate measurement and is skipped by the portable CI shards.
-Measure that script through the focused Git Bash runner rather than a portable skip.
+The native-Windows-only `tests/fm-pi-windows-shell-invocation.test.sh` is skipped by the portable CI shards, and the table records that Ubuntu skip duration.
+Measure a real Windows duration through the focused Git Bash runner rather than a portable skip.
 
 The supervision-host suite stays split into four serial members so no one file occupies a whole CI shard: `tests/fm-supervision-host-drain.test.sh`, `tests/fm-supervision-host-hook.test.sh`, `tests/fm-supervision-host.test.sh`, and `tests/fm-supervision-host-park.test.sh`. That split replaced a single file that overran the 30-minute job cap; `tests/fm-test-ci-timings.tsv` owns the current packing weights for all four.
 `tests/fm-backend-t3code.test.sh` and `tests/fm-t3-mcp.test.sh` run in the portable parallel lanes; their per-run case ids and bounded cleanup were verified concurrently in [`fm-test-isolation-proof.md`](fm-test-isolation-proof.md).
 `test_portable_serial_packing_budget_boundary` pins every other fixture script to 1 ms, so packing exactly at the 900000 ms budget is accepted, one millisecond above it is accepted when the script occupies its own shard, and a multi-script shard above the budget is refused.
 The coverage-guard test owns modeled real-hint headroom under that budget.
+
+The new `tests/fm-ask-freshness.test.sh` serial hint is provisionally 1000 ms, above the slowest of five successful local macOS arm64 `bin/fm-test-run.sh` samples (613-635 ms) on 2026-11-13, until the next CI refresh replaces it with an Ubuntu timing-artifact median.
 
 ## Parallel lanes
 

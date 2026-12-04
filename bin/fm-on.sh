@@ -31,10 +31,12 @@
 # sshd answers keepalive probes independently of whatever the remote command
 # is doing, so a legitimately long-but-alive remote command is never falsely
 # killed. FM_SSH_ALIVE_INTERVAL and FM_SSH_ALIVE_COUNT_MAX override the
-# defaults; the worst-case detection window is roughly interval * count.
-# ConnectTimeout (FM_SSH_CONNECT_TIMEOUT, default 10 seconds) bounds the
-# connection phase, which the keepalives do not cover, so an unreachable host
-# fails fast with exit 255.
+# defaults (15 seconds and 3, respectively); the worst-case detection window
+# is roughly interval * count.
+# ConnectTimeout (default 15 s, overridden by FM_SSH_CONNECT_TIMEOUT) bounds
+# TCP connect and banner exchange so an unreachable or offline host fails fast.
+# Nonempty overrides must be positive integers; unset or empty values use the
+# defaults.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -107,12 +109,13 @@ ROOT_B64=$(printf '%s' "$ROOT" | encode_base64)
 HOME_B64=$(printf '%s' "$HOME_PATH" | encode_base64)
 ARGV_B64=$(printf '%s\0' "$COMMAND" "$@" | encode_base64)
 SSH_BIN=${FM_SSH_BIN:-ssh}
+CONNECT_TIMEOUT=${FM_SSH_CONNECT_TIMEOUT:-15}
 ALIVE_INTERVAL=${FM_SSH_ALIVE_INTERVAL:-15}
 ALIVE_COUNT_MAX=${FM_SSH_ALIVE_COUNT_MAX:-3}
-CONNECT_TIMEOUT=${FM_SSH_CONNECT_TIMEOUT:-10}
-case "$CONNECT_TIMEOUT" in ''|*[!0-9]*|0) die "FM_SSH_CONNECT_TIMEOUT must be a positive integer: $CONNECT_TIMEOUT" ;; esac
+case "$CONNECT_TIMEOUT" in ''|*[!0-9]*) die "FM_SSH_CONNECT_TIMEOUT must be a positive integer: $CONNECT_TIMEOUT" ;; esac
 case "$ALIVE_INTERVAL" in ''|*[!0-9]*) die "FM_SSH_ALIVE_INTERVAL must be a positive integer: $ALIVE_INTERVAL" ;; esac
 case "$ALIVE_COUNT_MAX" in ''|*[!0-9]*) die "FM_SSH_ALIVE_COUNT_MAX must be a positive integer: $ALIVE_COUNT_MAX" ;; esac
+[ "$CONNECT_TIMEOUT" -gt 0 ] || die "FM_SSH_CONNECT_TIMEOUT must be a positive integer: $CONNECT_TIMEOUT"
 [ "$ALIVE_INTERVAL" -gt 0 ] || die "FM_SSH_ALIVE_INTERVAL must be a positive integer: $ALIVE_INTERVAL"
 [ "$ALIVE_COUNT_MAX" -gt 0 ] || die "FM_SSH_ALIVE_COUNT_MAX must be a positive integer: $ALIVE_COUNT_MAX"
 
