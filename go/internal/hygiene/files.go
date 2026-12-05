@@ -55,16 +55,24 @@ func videos(root string) (out []string, err error) {
 // archiveReady refuses an archive whose volume is not mounted, so nothing is
 // ever "archived" into a stray folder on the internal disk.
 func archiveReady(dir string) error {
-	if parts := strings.SplitN(dir, "/", 4); len(parts) >= 3 && parts[1] == "Volumes" {
-		var vol, root syscall.Stat_t
-		if syscall.Stat("/Volumes/"+parts[2], &vol) != nil || syscall.Stat("/Volumes", &root) != nil || vol.Dev == root.Dev {
-			return fmt.Errorf("archive volume /Volumes/%s is not mounted", parts[2])
-		}
+	if err := volumeMounted(dir); err != nil {
+		return err
 	}
 	if info, err := os.Stat(filepath.Dir(dir)); err != nil || !info.IsDir() {
 		return fmt.Errorf("archive parent %s is missing", filepath.Dir(dir))
 	}
 	return os.MkdirAll(dir, 0o755)
+}
+
+// volumeMounted refuses a path under /Volumes whose volume is not mounted.
+func volumeMounted(p string) error {
+	if parts := strings.SplitN(p, "/", 4); len(parts) >= 3 && parts[1] == "Volumes" {
+		var vol, root syscall.Stat_t
+		if syscall.Stat("/Volumes/"+parts[2], &vol) != nil || syscall.Stat("/Volumes", &root) != nil || vol.Dev == root.Dev {
+			return fmt.Errorf("archive volume /Volumes/%s is not mounted", parts[2])
+		}
+	}
+	return nil
 }
 
 func hashFile(p string) ([32]byte, error) {

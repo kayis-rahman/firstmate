@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behavior tests for bin/fm-hygiene.sh on a fake home, treehouse pool, runner,
+# Behavior tests for the Go fm-hygiene command (bin/go-pilot/hygiene) on a fake home, treehouse pool, runner,
 # evidence store, and archive. Nothing outside the temporary directory is read
 # or removed: HOME is faked and treehouse, no-mistakes, and ps are stubs.
 set -euo pipefail
@@ -11,6 +11,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 ORIG_PATH=$PATH
 GOCACHE=$(go env GOCACHE); GOPATH=$(go env GOPATH); export GOCACHE GOPATH
+# The canonical build location (gitignored), so the watcher scenario below runs the real entry point.
+GO_HYGIENE="$ROOT/bin/go-pilot/hygiene"
+(cd "$ROOT/go" && go build -o "$GO_HYGIENE" ./cmd/fm-hygiene) || fail "go build of go/cmd/fm-hygiene failed"
 export HOME="$tmp/user"
 unset TREEHOUSE_ROOT FM_TREEHOUSE_ROOT_OVERRIDE NM_HOME TASKS_AXI_BACKEND FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE
 
@@ -98,7 +101,7 @@ touch -t 202001010000 "$SCR/dead/scratchpad/big.bin" "$SCR/dead/scratchpad" "$SC
 touch "$tmp/scratchlive"
 printf 'internal / 20\nexternal /Volumes/Nope 3\n' > "$HM/config/disk-thresholds"
 
-hygiene() { FM_HOME="$HM" bash "$ROOT/bin/fm-hygiene.sh" "$@"; }
+hygiene() { FM_HOME="$HM" FM_ROOT_OVERRIDE="$ROOT" "$GO_HYGIENE" "$@"; }
 has() { grep -qF -- "$2" "$1" || fail "missing '$2' in: $(cat "$1")"; }
 snapshot() { find "$HOME" "$HM" "$AR" "$RUNNER" | LC_ALL=C sort; }
 
@@ -224,7 +227,7 @@ echo "/dev/fake 999999999 1 \$((\$(cat "$tmp/free_gb") * 1048576)) 1% /"
 SH
 chmod +x "$tmp/fakebin/df"
 free() { printf '%s\n' "$1" > "$tmp/free_gb"; }
-alarms() { PATH="$tmp/fakebin:$PATH" FM_HOME="$WH" FM_ROOT_OVERRIDE="$ROOT" bash "$ROOT/bin/fm-hygiene.sh" alarms; }
+alarms() { PATH="$tmp/fakebin:$PATH" FM_HOME="$WH" FM_ROOT_OVERRIDE="$ROOT" "$GO_HYGIENE" alarms; }
 printf 'internal / 15\nexternal /Volumes/Nope 3\n' > "$WH/config/disk-thresholds"
 free 9
 [ "$(alarms)" = "$(printf 'low\t/\t/ free 9.0GB, under 15GB')" ] || fail "alarms under the threshold: $(alarms)"
@@ -279,4 +282,9 @@ grep -q 'check: disk low: / free 9.0GB, under 15GB' "$tmp/watch.out" || fail "wa
 rm -f "$WH/config/disk-thresholds" "$WH/state/.disk-warned" "$WH/state/.wake-queue"
 [ "$(count 1)" = 0 ] || fail "warned without config/disk-thresholds"
 test ! -e "$WH/state/.disk-checked" || fail "checked the disk without config/disk-thresholds"
+# With no FM_ROOT_OVERRIDE the binary finds the code root and the disk-limit ladder from its own location.
+printf '4\nmin-disk-gb 20\n' > "$WH/config/lane-capacity"
+rm -f "$WH/config/disk-thresholds"
+free 24
+[ "$(PATH="$tmp/fakebin:$PATH" FM_HOME="$WH" "$GO_HYGIENE" alarms)" = "$(printf 'low\t/\t/ free 24.0GB, under 25GB')" ] || fail "no FM_ROOT_OVERRIDE: the binary must find its code root"
 echo PASS
