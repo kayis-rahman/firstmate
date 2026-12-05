@@ -255,7 +255,7 @@ fm_worker_account_resolve() {
 fm_worker_account_list() {
   local harness=$1 file cfg out rc
   file=$(fm_worker_account_list_file "$harness") || return 0
-  cfg="$2/$file" 
+  cfg="$2/$file"
   out=$(perl -MErrno=ENOENT -e '
     my ($f) = @ARGV;
     unless (lstat $f) {

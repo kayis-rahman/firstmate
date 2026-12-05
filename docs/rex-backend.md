@@ -106,7 +106,7 @@ That never wakes the supervisor by itself, because a routine cleanup closes bloc
 
 The push path only shortens latency, and polling stays the fallback.
 Supervision polls when the CLI or server is below API revision 5 or unreachable (the reader never starts a server), when the reader cannot start or ends before its deadline, and after the watcher's consecutive-reader-failure threshold is reached (three by default) for that session.
-Each push-capable backend session tracks its own reader failures independently, so a failing session on one backend does not disable push for healthy Rex sessions.
+Task tabs in a second Rex session stay on polling, because one reader covers one session.
 
 ## Cleanup and the absence proof
 

@@ -32,7 +32,10 @@
 #                          human the wait is on. Only when neither absorb class
 #                          applies does the log's latest recognized status event decide:
 #                          terminal (captain-relevant) or non-terminal (no verb),
-#                          both surfaced at once. A provably-working stale past the
+#                          both surfaced at once, except that, in a home with
+#                          config/finished-parked-stale-bound (off by default), a
+#                          finished-and-parked lane (finished_parked_stale_bound)
+#                          alarms once per record and logs later redraws as parked. A provably-working stale past the
 #                          wedge threshold also surfaces, with an "escalation N"
 #                          count in the reason; at FM_WEDGE_DEMAND_INSPECT_COUNT
 #                          consecutive escalations on the SAME pane, the reason
@@ -175,7 +178,7 @@
 #                          an unchanged set does not wake again
 #   check: disk low: <mounts>
 #                          with config/disk-thresholds present, a mount first
-#                          dropped under its threshold (bin/fm-hygiene.sh
+#                          dropped under its threshold (bin/go-pilot/hygiene
 #                          alarms, checked at most every 60 s); it warns again
 #                          only after that mount has been clear of the
 #                          threshold by the alarms margin
@@ -1907,8 +1910,8 @@ wedge_wait_evidence() {  # <task> -> one wait_record on stdout
     fi
     return 0
   fi
-  if [ -e "$CONFIG/wedge-defer-parked-gate" ] \
-    && status_has_open_needs_decision "$statusf" \
+  [ -e "$CONFIG/wedge-defer-parked-gate" ] || return 1
+  if status_has_open_needs_decision "$statusf" \
     && run=$(crew_gate_awaits_human_decision "$task") \
     && status_has_open_needs_decision "$statusf" "$run"; then
     wait_record 'verified wait at a parked gate' "awaiting firstmate's ask-user decision" \
@@ -3474,6 +3477,88 @@ captain_call_stale_bound() {  # <window-key> <task>
   stale_wait_throttled "$key" "$STALE_WAIT_DECLARATION"
 }
 
+# Opt-in: only a home with config/finished-parked-stale-bound (docs/configuration.md)
+# runs this bound; without it every redraw of a finished lane alarms as before.
+# Bound a terminal stale alarm for a lane that is finished and parked, the one
+# shape whose repeated alarm is the success condition rather than a wedge: an
+# idle parked pane still churns its hash on every redraw, and each new hash used
+# to re-alarm the same finished record forever. Every signal below must hold,
+# read from evidence every harness already has:
+#   - terminal record: the worker's own latest status record is a `done:` or
+#     `failed:` verdict, and the authoritative bin/fm-crew-state.sh verdict
+#     agrees: `done` from any source (a ready report, or a run whose checks are
+#     green), or `failed` from the status log only, since a pipeline failure the
+#     worker has not answered is still the worker's to act on. Any running,
+#     fixing, or parked run, any declared wait, and any refused ready report
+#     reads as something else here;
+#   - idle pane: the semantic busy-state contract (bin/fm-busy-lib.sh) gives an
+#     exact idle verdict; busy, unknown, dead, or anything unrecognised refuses;
+#   - no open decision or blocker: the status log's decision fold holds nothing;
+#   - no visible background work: the pane shows no blocking dialog, such as
+#     Claude's background-task exit picker.
+# Each refusal is logged with the signal that refused it, and the stale alarm
+# then fires exactly as it would without this bound. The first sight of each
+# finished record still alarms; only later sightings of the SAME record (bound
+# to the whole status-log signature, so any new append starts over) are
+# absorbed, with no time window. The bound also carries the busy-state record's
+# generation and sequence when the harness writes one, so a turn the worker ran
+# since starts over even when no poll saw it busy; for an idle verdict with no
+# record behind it, a pane seen busy afterwards drops the bound instead
+# (finished_parked_rearm). Either way that later turn gets its own alarm.
+# Sets STALE_WAIT_DECLARATION to that record's scope whenever the lane is
+# finished and parked, so the caller's stale_wait_record arms the bound only
+# once its first-sight wake was appended, and leaves it EMPTY otherwise.
+# FINISHED_PARKED_VERDICT names the evidence for the caller's absorb log line.
+finished_parked_stale_bound() {  # <window-key> <task> <tail40> <crew-state-line> [dialog-name]
+  local key=$1 task=$2 tail40=$3 line=$4 dialog=${5-} verb state src sig busy record gen refused=
+  STALE_WAIT_DECLARATION=
+  FINISHED_PARKED_VERDICT=
+  [ -n "$task" ] || return 1
+  status_line_verb "$(last_status_line "$STATE/$task.status")" verb
+  case "$verb" in done|failed) ;; *) refused="terminal record: last record is ${verb:-unrecognised}" ;; esac
+  if [ -z "$refused" ]; then
+    state=; src=
+    case "$line" in
+      state:*) state=${line#state: }; state=${state%% *}; src=${line#*source: }; src=${src%% *} ;;
+    esac
+    if [ "$state" != "$verb" ] || { [ "$state" != "done" ] && [ "$src" != status-log ]; }; then
+      refused="terminal record: crew state is ${state:-unreadable} from ${src:-unknown}"
+    fi
+  fi
+  if [ -z "$refused" ]; then
+    busy=$(fm_busy_classify_meta "$STATE/$task.meta" "$task" "$STATE" "$tail40")
+    case "$busy" in
+      idle\ *) ;;
+      *) refused="idle pane: busy-state verdict is ${busy:-empty}" ;;
+    esac
+  fi
+  if [ -z "$refused" ] && [ -n "$(status_open_decisions "$STATE/$task.status")" ]; then
+    refused="no open decision or blocker: the status log still holds one open"
+  fi
+  if [ -z "$refused" ] && [ -n "$dialog" ]; then
+    refused="no visible background work: the pane shows $dialog"
+  fi
+  if [ -n "$refused" ]; then
+    triage_log "finished-and-parked exemption refused ($refused): $task"
+    return 1
+  fi
+  sig=$(fm_wake_signal_sig "$STATE/$task.status" 2>/dev/null) || return 1
+  [ -n "$sig" ] || return 1
+  record=$(fm_busy_record_read "$STATE" "$task") || record=
+  gen=$(fm_busy_current_gen "$STATE" "$task") || gen=
+  STALE_WAIT_DECLARATION="finished-parked:$state:$sig:$gen:${record##* }"
+  FINISHED_PARKED_VERDICT="crew state $state from $src, busy-state $busy, no open decision or blocker, no visible background work"
+  [ "$(cat "$STATE/.paused-resurfaced-$key" 2>/dev/null || true)" = "$STALE_WAIT_DECLARATION" ]
+}
+
+# Drop a finished-and-parked bound once its pane is seen busy: the worker ran a
+# turn after the record it was bound to, so that turn's idle end alarms again.
+finished_parked_rearm() {  # <window-key>
+  case "$(cat "$STATE/.paused-resurfaced-$1" 2>/dev/null || true)" in
+    finished-parked:*) rm -f "$STATE/.paused-resurfaced-$1" ;;
+  esac
+}
+
 # Surface a stale pane no classifier could resolve, so firstmate inspects it: it
 # may have finished through an interactive menu that wrote no status, be waiting on
 # a decision, or be wedged. pause_state_class deliberately answers `none` for a
@@ -4608,7 +4693,7 @@ lane_capacity_publish_detached() {
 disk_warning_tick() {
   local out kind mount text warned fresh='' keep=''
   out=$(fm_run_timed 10 env FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" \
-    "$SCRIPT_DIR/fm-hygiene.sh" alarms 2>/dev/null) || return 0
+    "$SCRIPT_DIR/go-pilot/hygiene" alarms 2>/dev/null) || return 0
   warned=$(cat "$STATE/.disk-warned" 2>/dev/null || true)
   while IFS=$'\t' read -r kind mount text; do
     [ -n "$mount" ] || continue
@@ -4707,7 +4792,34 @@ while :; do
     echo 'watcher: exiting - native Codex park owner is gone' >&2
     exit 1
   fi
-  ! report_home_gone || exit 1
+  # Home-gone exit: a deleted home, state directory, or code root means this
+  # watcher's world is gone (a torn-down temporary home or a discarded
+  # disposable checkout). Exit with a logged reason rather than writing state
+  # into nothing, or into a live home from a checkout that no longer exists.
+  # A detached helper this watcher started (home-summary refresh, reconcile)
+  # can recreate a deleted state directory before the next poll, so a lock
+  # with no holder at all is read as the same teardown when the state directory
+  # is no longer the one this watcher holds open. A lock with no holder in the
+  # same directory was released by a successor - one still relinking the lock
+  # it reclaimed from this watcher, or one that already delivered its wake and
+  # exited before this poll - so it is the self-eviction below.
+  # Scoped to this process alone: no other watcher is signalled.
+  if [ "$WATCH_HOME_EXISTED" -eq 1 ] && [ ! -d "$FM_HOME" ]; then
+    echo "watcher: exiting - home no longer exists: $FM_HOME" >&2
+    exit 1
+  elif [ ! -d "$STATE" ]; then
+    echo "watcher: exiting - state directory no longer exists: $STATE" >&2
+    exit 1
+  elif [ ! -e "$WATCH_LOCK/pid" ] \
+    && { [ -z "$WATCH_STATE_DEVINO" ] \
+      || { STATE_DEVINO_NOW=$(stat_devino "$STATE") \
+        && [ -n "$STATE_DEVINO_NOW" ] && [ "$STATE_DEVINO_NOW" != "$WATCH_STATE_DEVINO" ]; }; }; then
+    echo "watcher: exiting - state directory was torn down (singleton lock removed): $STATE" >&2
+    exit 1
+  elif [ ! -d "$SCRIPT_DIR" ]; then
+    echo "watcher: exiting - code root no longer exists: $SCRIPT_DIR" >&2
+    exit 1
+  fi
 
   # Self-eviction: if the singleton lock no longer names this process, a second
   # watcher has taken over (e.g. a transient duplicate from a racy arm). Stand
@@ -4748,11 +4860,6 @@ while :; do
   # Opt-in lane capacity facts: off costs one file test.
   if [ -e "$CONFIG/lane-capacity" ] && [ "$(age_of "$STATE/lane-capacity.json")" -ge 30 ]; then
     lane_capacity_publish_detached
-  fi
-
-  if [ -e "$CONFIG/disk-thresholds" ] && [ "$(age_of "$STATE/.disk-checked")" -ge 60 ]; then
-    touch "$STATE/.disk-checked"
-    disk_warning_tick
   fi
 
   # Bearings publishes reconcile asks as local one-shot request files and
@@ -4801,15 +4908,12 @@ while :; do
     exit 1
   }
 
-  agy_autocompact_tick || true
-
   # Process-to-event liveness repair. This never discovers a result by polling:
   # each registered source has its own child blocking on that source, and this
   # only republishes results already captured durably and restarts a source
   # whose owner is gone. It is a no-op with nothing registered.
   if [ -d "$STATE/procevent" ]; then
-    # Hard-bounded so a hung source probe cannot stall the cycle's beacon.
-    fm_run_timed "$PROCEVENT_RECONCILE_SECS" env FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" reconcile >/dev/null 2>&1 || true
+    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" reconcile >/dev/null 2>&1 || true
     watcher_checkpoint
   fi
   # Then deliver any queued-but-unsurfaced result, including one a runner
@@ -4838,6 +4942,103 @@ while :; do
     triage_log "inactive-outcome reconciliation unavailable"
   fi
   watcher_checkpoint
+
+  # Opt-in fleet activity ledger (docs/fleet-ledger.md): pick up newly appended
+  # status lines before this cycle can exit on a wake. Off costs one file test.
+  [ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" capture || true
+  # Opt-in Herdr project groups (docs/herdr-backend.md "Project groups"):
+  # display-only tags and agents view, never a wake. Off costs one file test.
+  [ ! -e "$CONFIG/herdr-project-groups" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-herdr-groups.sh" sync || true
+  # Opt-in Rex attention marks, validation progress, and tint (docs/rex-backend.md
+  # "Attention marks"): display and desktop notification only, never a wake.
+  # Off (no config file and no cached record) costs two file tests and a glob.
+  if [ -e "$CONFIG/rex-status-marks" ] || [ -e "$CONFIG/rex-tint" ] \
+    || compgen -G "$STATE/.rex-mark-*" >/dev/null || compgen -G "$STATE/.rex-progress-*" >/dev/null \
+    || compgen -G "$STATE/.rex-tint-*" >/dev/null; then
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-rex-marks.sh" sync >/dev/null 2>&1 || true
+  fi
+
+  if [ "$(age_of "$STATE/home-summary.json")" -ge "$HOME_SUMMARY_INTERVAL" ]; then
+    home_summary_refresh_detached
+  fi
+  # Opt-in lane capacity facts: off costs one file test.
+  if [ -e "$CONFIG/lane-capacity" ] && [ "$(age_of "$STATE/lane-capacity.json")" -ge 30 ]; then
+    lane_capacity_publish_detached
+  fi
+
+  if [ -e "$CONFIG/disk-thresholds" ] && [ "$(age_of "$STATE/.disk-checked")" -ge 60 ]; then
+    touch "$STATE/.disk-checked"
+    disk_warning_tick
+  fi
+
+  # Bearings publishes reconcile asks as local one-shot request files and
+  # returns before any mate delivery. Supervision owns their later delivery;
+  # a skipped or failed request remains durable for another poll.
+  if reconcile_requests_pending; then
+    reconcile_requests_detached
+  fi
+
+  # Parent-owned secondmate pending-reply reconciliation: resolve correlated
+  # parent reports, observe backend busy/idle turn completion, send one recovery
+  # repost after grace, and escalate once if the recovery turn is also missed.
+  # No conversation scraping; unresolved records are never silently expired.
+  fm_pending_reply_tick "$STATE" || true
+
+  open_decision_reminder_tick || {
+    echo 'watcher: open-decision reminder check failed' >&2
+    exit 1
+  }
+  [ -z "$OPEN_DECISION_REMINDER" ] || wake "$OPEN_DECISION_REMINDER"
+
+  # Endpoint liveness runs before queue observation: a positively dead or
+  # missing secondmate endpoint is relaunched here on a bounded cadence, which
+  # is also what unsticks that mate's foreign wake queue. The tick's single
+  # wake exits the cycle like every other wake, so its marker is stamped before
+  # any relaunch and the restarted watcher will not re-probe early.
+  secondmate_liveness_tick || {
+    echo "watcher: secondmate liveness check failed" >&2
+    exit 1
+  }
+
+  # A live secondmate endpoint does not prove that its own wake loop is alive.
+  # Observe the foreign queue before the rest of this cycle so an aged row wakes
+  # the parent without consuming or rewriting the receiving home's record.
+  secondmate_wake_stall_tick || {
+    echo "watcher: secondmate wake-loop observation failed" >&2
+    exit 1
+  }
+
+  agy_autocompact_tick || true
+
+  # Process-to-event liveness repair. This never discovers a result by polling:
+  # each registered source has its own child blocking on that source, and this
+  # only republishes results already captured durably and restarts a source
+  # whose owner is gone. It is a no-op with nothing registered.
+  if [ -d "$STATE/procevent" ]; then
+    # Hard-bounded so a hung source probe cannot stall the cycle's beacon.
+    fm_run_timed "$PROCEVENT_RECONCILE_SECS" env FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" reconcile >/dev/null 2>&1 || true
+  fi
+  # Then deliver any queued-but-unsurfaced result, including one a runner
+  # published while this watcher was between cycles.
+  procevent_surface_queued
+
+  # A process-event result carries richer adapter-owned wake context than the
+  # generic recovery reason, so give that owner first refusal.
+  reconcile_overdue_pauses
+  resurface_after_downtime
+
+  # The existing poll loop also owns the bounded inactive-outcome cadence.
+  # This is mechanical and silent unless a durable terminal-outcome obligation
+  # was created, so quiet cycles never wake firstmate or consume model tokens.
+  inactive_out=
+  if inactive_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    "$SCRIPT_DIR/fm-inactive-reconcile.sh" scan 2>/dev/null); then
+    if [ -n "$inactive_out" ]; then
+      wake "check: inactive-outcome"
+    fi
+  else
+    triage_log "inactive-outcome reconciliation unavailable"
+  fi
 
   # Slow per-task checks (firstmate writes these, e.g. a merged-PR poll).
   # Time-based via .last-check mtime so the cadence survives watcher restarts.
@@ -5361,7 +5562,9 @@ EOF
           # authoritative source fm-crew-state.sh itself already prioritizes
           # over the log) a chance to override before trusting the log.
           if [ "$(cat "$sf" 2>/dev/null || true)" != "$h" ]; then
-            if crew_is_provably_working "$(window_to_task "$w" "$STATE")"; then
+            crew_line=
+            [ -z "$task" ] || crew_line=$("$FM_CREW_STATE_BIN" "$task" 2>/dev/null) || crew_line=
+            if [ "$(crew_absorb_class "$task" "$crew_line")" = working ]; then
               printf '%s' "$h" > "$sf"
               # Pre-cap shape kept the count here (keep-count contract).
               wedge_episode_end "$key" 0 1
@@ -5381,6 +5584,16 @@ EOF
               wedge_episode_end "$key" 0 1
               clear_write_tracking "$key"
               triage_log "absorbed stale (open captain call already surfaced for this status): $w"
+            elif [ -z "$STALE_WAIT_DECLARATION" ] && [ -e "$CONFIG/finished-parked-stale-bound" ] &&
+              finished_parked_stale_bound "$key" "$task" "$tail40" "$crew_line" "$dialog"; then
+              # Finished and parked: this record's first sight already alarmed,
+              # so a redraw of the idle pane has nothing new to report. The log
+              # line is how a supervisor sees the lane parked, not missing.
+              printf '%s' "$h" > "$sf"
+              # Pre-cap shape kept the count here (keep-count contract).
+              wedge_episode_end "$key" 0 1
+              clear_write_tracking "$key"
+              triage_log "absorbed stale (finished and parked: $FINISHED_PARKED_VERDICT, first sight of this record already surfaced): $w"
             else
               stale_reason=$(stale_reason_naming_dialog "stale: $w" "$dialog")
               fm_wake_append stale "$w" "$stale_reason" || exit 1
@@ -5479,6 +5692,7 @@ EOF
         # the cap that episode fired goes with the rest of its bookkeeping.
         paused_bound=1
         [ "$busy_now" -ne 0 ] || paused_wait_superseded "$w" "$task" || true
+        [ "$busy_now" -ne 0 ] || finished_parked_rearm "$key"
         if [ "$busy_now" -eq 0 ] && busy_turn_over_age "$task"; then
           busy_turn_bound_check "$w" "$task" "$h" "$ssf" "$ewf" "$dialog" && paused_bound=0
         else
@@ -5499,6 +5713,7 @@ EOF
       echo 0 > "$cf"
       paused_bound=1
       [ "$busy_now" -ne 0 ] || paused_wait_superseded "$w" "$task" || true
+      [ "$busy_now" -ne 0 ] || finished_parked_rearm "$key"
       if [ "$busy_now" -eq 0 ] && busy_turn_over_age "$task"; then
         busy_turn_bound_check "$w" "$task" "$h" "$ssf" "$ewf" "$dialog" && paused_bound=0
       else

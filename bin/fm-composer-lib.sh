@@ -2290,6 +2290,13 @@ _fm_composer_plain_blocking_dialog() {  # <plain-screen> -> dialog name
   '
 }
 
+# fm_composer_blocking_dialog: name a screen whose next Enter would act on
+# the UI rather than submit text. A miss returns 1 and prints nothing.
+fm_composer_blocking_dialog() {  # <screen> -> dialog name
+  local plain
+  plain=$(printf '%s\n' "${1-}" | fm_composer_strip_ansi)
+  _fm_composer_dialog_candidate "$plain" && _fm_composer_plain_blocking_dialog "$plain"
+
 # fm_usage_limit_screen: name a pane that is stopped at a harness usage-limit
 # notice. Prints "resets <when as the pane words it>" (or "reset time not shown")
 # and returns 0 only when a limit sentence is among the last 12 non-blank rows,
@@ -2332,27 +2339,6 @@ fm_usage_limit_screen() {  # <screen> -> resets <when>
   printf '%s' "$out"
 }
 
-# A command substitution drops a shell variable, and every composer read runs
-# inside one. The name is therefore written to FM_COMPOSER_DIALOG_SINK when
-# that path is set. The classifier verdict is unchanged. When the sink is
-# unset the name would be discarded, so the match is skipped.
-fm_composer_note_blocking_dialog() {  # <screen>
-  local name=
-  [ -n "${FM_COMPOSER_DIALOG_SINK:-}" ] || return 1
-  if name=$(fm_composer_blocking_dialog "$1"); then
-    printf '%s' "$name" > "$FM_COMPOSER_DIALOG_SINK" || return 1
-    return 0
-  fi
-  : > "$FM_COMPOSER_DIALOG_SINK" || return 1
-  return 1
-}
-
-# fm_composer_blocking_dialog: name a screen whose next Enter would act on
-# the UI rather than submit text. A miss returns 1 and prints nothing.
-fm_composer_blocking_dialog() {  # <screen> -> dialog name
-  local plain
-  plain=$(printf '%s\n' "${1-}" | fm_composer_strip_ansi)
-  _fm_composer_dialog_candidate "$plain" && _fm_composer_plain_blocking_dialog "$plain"
 }
 
 # fm_composer_blocking_dialog_noted: print the name the latest classify wrote
@@ -2458,6 +2444,7 @@ EOF
     _fm_composer_hermes_state "$screen" "$styled"
     return
   fi
+  plain=$(printf '%s\n' "$screen" | fm_composer_strip_ansi)
   _fm_composer_scan_screen "$plain" "$cy" '' "$cortex_proven"
   # The lazy Cortex identity pass: only a caller that asked for it
   # (cortex=ask), has not yet supplied an identity, and sees a titled rounded

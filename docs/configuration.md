@@ -9,14 +9,15 @@ Start with the directory layout, then use the setting reference for the behavior
 | --- | --- |
 | Firstmate's code, private files, or project location | [FM_HOME](#fm_home) and [operational home layout](#operational-home-layout-and-state) |
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
-| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [lean launches and skill bundles](#lean-launches-and-skill-bundles), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [soonest-reset account choice](#soonest-reset-account-choice-configclaude-account-policy), [spawn approval gate](#spawn-approval-gate-configrequire-spawn-approval), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [several agy accounts](#several-agy-accounts-configagy-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
+| Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
-| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [Antigravity autocompact](#antigravity-autocompact-configagy-autocompact), and [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
+| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [Antigravity autocompact](#antigravity-autocompact-configagy-autocompact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Replies on GitHub issues the home opened | Enable [`config/contribution-issue-replies`](#issue-replies-configcontribution-issue-replies) only if you accept the prompt injection risk of letting anyone, including untrusted non-maintainers, wake the agent with a reply. |
 | Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
 | Disk reclaimed from a finished task's pool slot | [Pool slot reclaim](#pool-slot-reclaim-configreclaim-pool-slots) |
+| Stopping idle workers while a PR awaits review, and cleanup on merge | [Park on review](#park-on-review) |
 | Per-run overrides and tuning | [Environment variables](#environment-variables) |
 
 ## FM_HOME
@@ -535,6 +536,10 @@ On each poll, `bin/fm-watch.sh` reads new JSON lines from `state/<id>.compact-ad
 If the worker is busy or its composer is not empty, the watcher defers and retries on the next tick.
 Successful compactions are rate-limited to at most once per task every 10 minutes.
 `tests/fm-watch-agy-autocompact.test.sh` covers mapping, idle and composer gating, deferral, and rate limiting.
+
+## Backlog backend (.tasks.toml / config/backlog-backend)
+
+The tracked `.tasks.toml` pins the default `tasks-axi` markdown backend to `data/backlog.md`, with `done_keep = 10` and an archive at `data/done-archive.md`.
 
 ## Freshness gate (config/fm-ask-freshness)
 
@@ -3931,6 +3936,21 @@ The two read files use different parsing rules:
 
 `FM_VOICE_RELAY` and `FM_VOICE_PYTHON` belong to the laptop rather than to a home, so they have no config file: `bin/fm-voice-client.py` requires the relay path as a flag or that variable and carries no default path.
 
+## Finished-and-parked stale alarm bound (config/finished-parked-stale-bound)
+
+The optional local, gitignored `config/finished-parked-stale-bound` presence flag opts this home into a bound on the stuck-worker alarm for a lane that is finished and parked.
+It is off by default: with the file absent, every redraw of a finished lane's idle pane is a new pane hash and re-alarms the same finished record, exactly as before.
+With it present, `bin/fm-watch.sh` alarms once per finished record and logs each later redraw of that same record to the triage log as parked.
+The bound applies only when all of these hold, and the triage log names whichever signal refused it:
+
+- the worker's own latest status record is a `done:` verdict, or a `failed:` one that the status log alone confirms, and `bin/fm-crew-state.sh` agrees;
+- the busy-state verdict (`bin/fm-busy-lib.sh`) is an exact idle;
+- the status log holds no open decision or blocker;
+- the pane shows no blocking background-work dialog.
+
+Any new status append starts a record over, and a turn the worker runs afterwards, seen busy or recorded by the harness's own busy-state events, gets its own alarm.
+The flag is a home-local preference and is not inherited by secondmate homes.
+
 ## Environment variables
 
 Runtime tuning via environment variables (defaults shown):
@@ -4224,9 +4244,9 @@ The free-disk limits form one ladder owned by `bin/fm-disk-limits-lib.sh`, so th
 
 - the kept minimum, 5 GB, is the free space `bin/fm-capacity.sh` always keeps;
 - the spawn floor is `min-disk-gb` in [`config/lane-capacity`](#lane-capacity-configlane-capacity), 10 GB when unset, below which `bin/fm-capacity.sh` admits no new lane;
-- the hygiene alarm is the spawn floor plus the kept minimum, 15 GB by default, so `bin/fm-hygiene.sh` warns before spawns are refused and moves with the floor.
+- the hygiene alarm is the spawn floor plus the kept minimum, 15 GB by default, so `bin/go-pilot/hygiene` warns before spawns are refused and moves with the floor.
 
-`config/disk-thresholds` is an optional local, gitignored file controlling `bin/fm-hygiene.sh` alarms:
+`config/disk-thresholds` is an optional local, gitignored file controlling `bin/go-pilot/hygiene` alarms:
 
 ```
 internal auto
@@ -4235,19 +4255,19 @@ external /Volumes/Mac\ Extended 5
 
 Fields: a line is usually `<role> <mount-path> <gb>`, where role is `internal` or `external`; compatible aliases and a bare `<mount-path> <gb>` line (with no role) are also accepted.
 `internal auto`, or no internal line, uses the derived alarm above, and an explicit `internal / <gb>` pins it instead.
-Compatibility aliases and quoting rules are documented in the header of `bin/fm-hygiene.sh`.
+Compatibility aliases and quoting rules are documented in the package comment of `go/cmd/fm-hygiene/main.go`.
 Defaults when absent: internal `/` at the derived alarm, external `/Volumes/Mac Extended` at 5 GB.
 
 While the file exists, the home's watcher also warns the supervisor once when a listed mount drops under its threshold, and again only after the mount has recovered; without the file it never checks.
-`bin/fm-watch.sh`'s header owns that wake and `bin/fm-hygiene.sh`'s the recovery margin.
+`bin/fm-watch.sh`'s header owns that wake and `go/cmd/fm-hygiene/main.go`'s package comment the recovery margin.
 These thresholds only warn.
 To hold new spawns, set the floor with `min-disk-gb` and `admit-spawns disk` in [`config/lane-capacity`](#lane-capacity-configlane-capacity); the alarm follows it.
 
-Nothing sweeps automatically: files are removed only by an explicit `bin/fm-hygiene.sh sweep --yes`.
+Nothing sweeps automatically: files are removed only by an explicit `bin/go-pilot/hygiene sweep --yes`.
 
 ### Sweep settings (config/hygiene and config/hygiene-keep)
 
-`bin/fm-hygiene.sh sweep` is a dry run that prints every item with its size and a free-space summary per mount; `--yes` performs it.
+`bin/go-pilot/hygiene sweep` is a dry run that prints every item with its size and a free-space summary per mount; `--yes` performs it.
 Two optional local, gitignored files tune it; a line the helper cannot parse is an error, never a silent default.
 
 `config/hygiene` holds one `<key> <value>` line per setting (`#` comments allowed, paths absolute or `~/`):
@@ -4259,6 +4279,13 @@ evidence-dir ~/.no-mistakes/evidence
 evidence-max-age-days 2
 scratch-root /private/tmp/claude-501/s
 scratch-idle-minutes 120
+runner-diag-max-age-days 7
+no-mistakes-logs-max-age-days 7
+no-mistakes-eval-max-age-days 14
+history-max-age-days 14
+antigravity-history-max-age-days 7
+history-dir /Volumes/piworm/firstmate-history-archive
+project-root ~/Documents/workspace/firstmate/projects
 ```
 
 `runner-work-root` may repeat and names GitHub Actions runner work folders whose `.gocache` and `.gomodcache` are removed only while that runner has no `Runner.Worker` process.
@@ -4267,7 +4294,15 @@ scratch-idle-minutes 120
 `scratch-root` is the parent of worker session scratch folders, by default `/private/tmp/claude-<uid>/s`.
 A session folder is removed only when its session is no longer live: no process names the folder in its command line or working directory, and nothing in it changed within `scratch-idle-minutes`.
 Videos inside a removed folder move to the archive first, like any other removal.
-Defaults when absent: the values above.
+Defaults when absent: the values above, except `project-root`, which defaults to `<home>/projects`; `no-mistakes-logs-dir` and `no-mistakes-eval-dir` also exist for a store outside `~/.no-mistakes`.
+
+The cleanup routines below are listed by `report` as candidates and acted on only by `sweep --yes`:
+
+- Idle runners: the `_temp`, `_tool`, and `_actions` folders of a runner work folder go only while that runner has no `Runner.Worker`, and `_diag` logs older than `runner-diag-max-age-days` go.
+- no-mistakes: run logs older than `no-mistakes-logs-max-age-days` go for runs no-mistakes reports as ended, and eval cases and pools older than `no-mistakes-eval-max-age-days` go unless a process names them.
+- Project branches: in each clone under `project-root`, local branches merged into the default branch go, as do branches whose upstream is gone and whose PR is merged or closed; the default branch and any branch a worktree has checked out never do. Remote branches go only with `sweep --yes --prune-remote-branches`, and only when their PR is merged or closed.
+- Lavish sessions whose board file no longer exists are ended through the Lavish server.
+- Agent history: Claude and Codex sessions older than `history-max-age-days`, and Antigravity's older than `antigravity-history-max-age-days`, are packed into one tar per tool under `history-dir`, read back and verified, then removed locally; an unmounted share keeps everything, and Claude's per-project memory is never touched.
 
 `config/hygiene-keep` lists one path per line that the sweep never touches, including everything below it:
 
