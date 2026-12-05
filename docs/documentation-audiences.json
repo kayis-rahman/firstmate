@@ -178,6 +178,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/firstmate-upstream-go-sync/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/fmx-respond/SKILL.md",
       "audience": "agent-runtime"
     },
