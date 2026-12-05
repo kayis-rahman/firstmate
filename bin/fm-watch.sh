@@ -170,7 +170,7 @@
 #                          an unchanged set does not wake again
 #   check: disk low: <mounts>
 #                          with config/disk-thresholds present, a mount first
-#                          dropped under its threshold (bin/fm-hygiene.sh
+#                          dropped under its threshold (bin/go-pilot/hygiene
 #                          alarms, checked at most every 60 s); it warns again
 #                          only after that mount has been clear of the
 #                          threshold by the alarms margin
@@ -4395,7 +4395,7 @@ lane_capacity_publish_detached() {
 disk_warning_tick() {
   local out kind mount text warned fresh='' keep=''
   out=$(fm_run_timed 10 env FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" \
-    "$SCRIPT_DIR/fm-hygiene.sh" alarms 2>/dev/null) || return 0
+    "$SCRIPT_DIR/go-pilot/hygiene" alarms 2>/dev/null) || return 0
   warned=$(cat "$STATE/.disk-warned" 2>/dev/null || true)
   while IFS=$'\t' read -r kind mount text; do
     [ -n "$mount" ] || continue

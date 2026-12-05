@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	usage       = "Usage: fm-hygiene.sh report [--treehouse-root PATH] | sweep [--yes] [--archive-builds] [--treehouse-root PATH] | alarms"
+	usage       = "Usage: fm-hygiene report [--treehouse-root PATH] | sweep [--yes] [--archive-builds] [--treehouse-root PATH] | alarms"
 	gb    int64 = 1 << 30
 	// alarms calls a mount "near" while it is within this of its threshold.
 	clearMarginGB = 2
@@ -54,7 +54,7 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) i
 		}
 		return d
 	}
-	root := getenv("FM_ROOT_OVERRIDE")
+	root := codeRoot(getenv)
 	home := or(getenv("FM_HOME"), root)
 	if home == "" {
 		fmt.Fprintln(stderr, "fm-hygiene: FM_HOME or FM_ROOT_OVERRIDE is required")
@@ -85,9 +85,9 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) i
 			return 2
 		}
 	}
-	alarm, err := strconv.ParseInt(getenv("FM_DISK_ALARM_GB"), 10, 64)
-	if err != nil || alarm < 0 {
-		fmt.Fprintln(stderr, "fm-hygiene: FM_DISK_ALARM_GB is not set; run it through bin/fm-hygiene.sh")
+	alarm, err := alarmGB(root, e.config)
+	if err != nil {
+		fmt.Fprintln(stderr, "fm-hygiene:", err)
 		return 2
 	}
 	e.thresholds = ParseThresholds(filepath.Join(e.config, "disk-thresholds"), alarm)
@@ -115,6 +115,45 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) i
 		e.sweep()
 	}
 	return 0
+}
+
+// codeRoot is the firstmate code root: FM_ROOT_OVERRIDE, else the root above
+// <root>/bin/go-pilot/hygiene, which is where bin/fm-go-pilot-build.sh puts this binary.
+func codeRoot(getenv func(string) string) string {
+	if r := getenv("FM_ROOT_OVERRIDE"); r != "" {
+		return r
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	dir := filepath.Dir(exe)
+	if filepath.Base(dir) != "go-pilot" || filepath.Base(filepath.Dir(dir)) != "bin" {
+		return ""
+	}
+	return filepath.Dir(filepath.Dir(dir))
+}
+
+// alarmGB is the hygiene alarm default in whole GB. bin/fm-disk-limits-lib.sh
+// owns the disk-limit ladder (shared with bin/fm-capacity.sh), so it is asked
+// rather than reimplemented here.
+func alarmGB(root, config string) (int64, error) {
+	if root == "" {
+		return 0, errors.New("cannot find bin/fm-disk-limits-lib.sh: set FM_ROOT_OVERRIDE or run bin/go-pilot/hygiene")
+	}
+	lib := filepath.Join(root, "bin", "fm-disk-limits-lib.sh")
+	out, err := exec.Command("bash", "-c", ". \"$1\" && fm_disk_alarm_gb \"$2\"", "bash", lib, config).Output()
+	if err != nil {
+		return 0, fmt.Errorf("cannot derive the disk alarm from %s: %v", lib, err)
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s gave no disk alarm: %q", lib, strings.TrimSpace(string(out)))
+	}
+	return n, nil
 }
 
 func human(b int64) string {

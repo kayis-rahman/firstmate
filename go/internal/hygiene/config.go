@@ -1,5 +1,5 @@
 // Package hygiene reports disk pressure and removes finished-work leftovers for
-// a firstmate home. bin/fm-hygiene.sh owns the operator contract.
+// a firstmate home. go/cmd/fm-hygiene/main.go owns the operator contract.
 package hygiene
 
 import (

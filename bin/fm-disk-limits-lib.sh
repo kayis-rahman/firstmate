@@ -3,7 +3,7 @@
 # Source it; it defines no side effects. Three numbers form one ladder:
 #   FM_DISK_KEPT_MIN_GB            5   hard minimum always kept free (fm-capacity.sh probe constraint)
 #   spawn floor                   10   min-disk-gb in config/lane-capacity, else the default below
-#   hygiene alarm  = floor + kept 15   bin/fm-hygiene.sh warns before spawns are refused
+#   hygiene alarm  = floor + kept 15   bin/go-pilot/hygiene warns before spawns are refused
 # Changing the spawn floor in config/lane-capacity moves the alarm with it; docs/configuration.md
 # "Disk limits" owns the contract.
 FM_DISK_KEPT_MIN_GB=5

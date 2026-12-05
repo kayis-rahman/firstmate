@@ -4069,9 +4069,9 @@ The free-disk limits form one ladder owned by `bin/fm-disk-limits-lib.sh`, so th
 
 - the kept minimum, 5 GB, is the free space `bin/fm-capacity.sh` always keeps;
 - the spawn floor is `min-disk-gb` in [`config/lane-capacity`](#lane-capacity-configlane-capacity), 10 GB when unset, below which `bin/fm-capacity.sh` admits no new lane;
-- the hygiene alarm is the spawn floor plus the kept minimum, 15 GB by default, so `bin/fm-hygiene.sh` warns before spawns are refused and moves with the floor.
+- the hygiene alarm is the spawn floor plus the kept minimum, 15 GB by default, so `bin/go-pilot/hygiene` warns before spawns are refused and moves with the floor.
 
-`config/disk-thresholds` is an optional local, gitignored file controlling `bin/fm-hygiene.sh` alarms:
+`config/disk-thresholds` is an optional local, gitignored file controlling `bin/go-pilot/hygiene` alarms:
 
 ```
 internal auto
@@ -4080,19 +4080,19 @@ external /Volumes/Mac\ Extended 5
 
 Fields: a line is usually `<role> <mount-path> <gb>`, where role is `internal` or `external`; compatible aliases and a bare `<mount-path> <gb>` line (with no role) are also accepted.
 `internal auto`, or no internal line, uses the derived alarm above, and an explicit `internal / <gb>` pins it instead.
-Compatibility aliases and quoting rules are documented in the header of `bin/fm-hygiene.sh`.
+Compatibility aliases and quoting rules are documented in the package comment of `go/cmd/fm-hygiene/main.go`.
 Defaults when absent: internal `/` at the derived alarm, external `/Volumes/Mac Extended` at 5 GB.
 
 While the file exists, the home's watcher also warns the supervisor once when a listed mount drops under its threshold, and again only after the mount has recovered; without the file it never checks.
-`bin/fm-watch.sh`'s header owns that wake and `bin/fm-hygiene.sh`'s the recovery margin.
+`bin/fm-watch.sh`'s header owns that wake and `go/cmd/fm-hygiene/main.go`'s package comment the recovery margin.
 These thresholds only warn.
 To hold new spawns, set the floor with `min-disk-gb` and `admit-spawns disk` in [`config/lane-capacity`](#lane-capacity-configlane-capacity); the alarm follows it.
 
-Nothing sweeps automatically: files are removed only by an explicit `bin/fm-hygiene.sh sweep --yes`.
+Nothing sweeps automatically: files are removed only by an explicit `bin/go-pilot/hygiene sweep --yes`.
 
 ### Sweep settings (config/hygiene and config/hygiene-keep)
 
-`bin/fm-hygiene.sh sweep` is a dry run that prints every item with its size and a free-space summary per mount; `--yes` performs it.
+`bin/go-pilot/hygiene sweep` is a dry run that prints every item with its size and a free-space summary per mount; `--yes` performs it.
 Two optional local, gitignored files tune it; a line the helper cannot parse is an error, never a silent default.
 
 `config/hygiene` holds one `<key> <value>` line per setting (`#` comments allowed, paths absolute or `~/`):

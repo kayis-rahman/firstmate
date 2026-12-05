@@ -20,6 +20,7 @@ Pre-existing non-helper or direct-Go binaries in `go/cmd/`:
 - `fm-image-gen` (`bin/fm-image-gen.sh`), `fm-discord-relay`, and `fm-discord-pump` already invoke Go directly.
 - `fm-calls` is a direct Go tool with no shell counterpart: `bin/go-pilot/calls` lists the open captain calls Bearings reports, and its package comment owns the usage and output format.
 - `fm-claude-account-choice` is a direct Go tool with no shell counterpart: `bin/fm-spawn.sh` runs `bin/go-pilot/claude-account-choice` under `config/claude-account-policy`, and its package comment owns the usage.
+- `fm-hygiene` is a direct Go tool with no shell counterpart: callers (`bin/fm-watch.sh`'s disk warning, operators) run `bin/go-pilot/hygiene`, built by `bin/fm-go-pilot-build.sh`, and its package comment owns the usage; it asks `bin/fm-disk-limits-lib.sh` for the alarm default.
 - `fm-pane-park` (`bin/fm-pane-park.sh`) is new Go logic behind a shell entry point that builds it and exposes the shell owners it calls.
 - `fm-path` (`bin/fm-path-lib.sh`), `fm-line-cap` (`bin/fm-line-cap-lib.sh`), `fm-env-get` (`bin/fm-env-lib.sh`), and `fm-tangle-check` (`bin/fm-tangle-lib.sh`) are sourced libraries whose Go binaries cannot replace shell sourcing, so they remain unlisted for `config/go-pilot` routing.
 
@@ -43,7 +44,7 @@ Next candidates, with the reason each waits:
 - `devin-config`: small, but only runs for Devin workers.
 - `jev-mem-guard`: a shell wrapper over Python, so porting it means porting the whole Python tool.
 - `lavish-url`: depends on `bin/fm-lavish-url.py`, which ports with it.
-- `branch-prompt`, `ci-budget-warn`, `ensure-agents-md`, `housekeeping`, `hygiene`: self-contained but run rarely or only in CI.
+- `branch-prompt`, `ci-budget-warn`, `ensure-agents-md`, `housekeeping`: self-contained but run rarely or only in CI.
 - `operational-input`: runs constantly, but it is also a sourced library, so it is out of the helper rule.
 
 ## Helper parity results
@@ -187,7 +188,6 @@ Known differences from the shell path:
 | bin/fm-hook-host-lib.sh | 36 | sourced | library | shell |
 | bin/fm-host-mirror.sh | 334 | executed | helper | shell |
 | bin/fm-housekeeping.sh | 247 | executed | helper | shell |
-| bin/fm-hygiene.sh | 93 | executed | helper | shell |
 | bin/fm-image-gen.sh | 5 | executed | helper | direct-go (pre-existing) |
 | bin/fm-inactive-reconcile.sh | 871 | executed | helper | shell |
 | bin/fm-inbox.sh | 1190 | executed | later-ops | shell |
