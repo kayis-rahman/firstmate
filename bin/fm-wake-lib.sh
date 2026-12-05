@@ -302,292 +302,6 @@ fm_watcher_healthy() {
 #               spawns the replacement itself, so a genuinely unheld singleton lock
 #               is healthy during that hand-off only with extension ownership and a
 #               fresh beacon. Any held but unhealthy lock remains down.
-#   persistent  every other harness (codex foreground checkpoint, opencode/grok
-#               background arm, tmux, unknown): the watcher runs as a tracked live
-#               process, so a live identity-matched pid is the real liveness signal.
-# FM_SUPERVISION_MODEL overrides detection (tests, and callers that already know
-# the harness). Otherwise bin/fm-harness.sh is the single detection owner, so this
-# stays consistent with the harness-specific repair line the guards already emit.
-fm_supervision_model() {
-  local harness
-  case "${FM_SUPERVISION_MODEL:-}" in
-    autoarm|extension|persistent) printf '%s\n' "$FM_SUPERVISION_MODEL"; return 0 ;;
-  esac
-  harness=$("$FM_WAKE_LIB_DIR/fm-harness.sh" 2>/dev/null || printf unknown)
-  case "$harness" in
-    claude|cursor|agy) printf 'autoarm\n' ;;
-    codex)
-      if [ -x "$FM_WAKE_LIB_DIR/fm-codex-stop-park.sh" ] && "$FM_WAKE_LIB_DIR/fm-codex-stop-park.sh" --capable; then
-        printf 'autoarm\n'
-      else
-        printf 'persistent\n'
-      fi
-      ;;
-    pi|pi-signed|omp) printf 'extension\n' ;;
-    *) printf 'persistent\n' ;;
-  esac
-}
-
-# Pi primary supervision evidence. The Pi extensions record, in their state
-# markers, the exact build they loaded and the session process that loaded it, so
-# "a live Pi session owns supervision" is provable from durable state without a
-# watcher process and without reading any vendor-rendered surface.
-#
-# fm_pi_extension_version <file>
-# Print the marker version string the Pi extensions record for <file>. Must stay
-# byte-identical to the "sha256:<hex>" digest .pi/extensions/fm-primary-pi-watch.ts
-# and .pi/extensions/fm-primary-turnend-guard.ts compute for themselves; a host
-# with no SHA-256 tool falls back to a form no marker can match, which keeps every
-# consumer loud rather than silently satisfied.
-fm_pi_extension_version() {
-  local file=$1
-  [ -f "$file" ] || return 1
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$file" | awk '{print "sha256:" $1}'
-  elif command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$file" | awk '{print "sha256:" $1}'
-  else
-    cksum "$file" | awk '{print "cksum:" $1 ":" $2}'
-  fi
-}
-
-# fm_pi_extension_loaded <marker> <expected-version> <session-lock> [active]
-# True when <marker> records <expected-version> and names the session process in
-# <session-lock>, i.e. the session holding this home loaded exactly this build.
-# The Pi watcher marker additionally carries its generation phase. Requiring
-# `active` rejects the handoff marker a retiring generation leaves behind, so a
-# running Pi process whose replacement did not load the watcher extension can
-# never vouch for an unheld watcher lock with stale load evidence.
-fm_pi_extension_loaded() {
-  local marker=$1 expected_version=$2 lock=$3 required_phase=${4:-} marker_version marker_pid lock_pid owner
-  [ -f "$marker" ] && [ -f "$lock" ] && [ -n "$expected_version" ] || return 1
-  marker_version=$(sed -n '1p' "$marker")
-  marker_pid=$(sed -n '2p' "$marker")
-  lock_pid=$(sed -n '1p' "$lock")
-  [ -n "$marker_pid" ] || return 1
-  [ "$marker_version" = "$expected_version" ] && [ "$marker_pid" = "$lock_pid" ] || return 1
-  [ -z "$required_phase" ] && return 0
-  owner=$(sed -n '3p' "$marker")
-  case "$owner" in
-    generation=*\ phase="$required_phase")
-      owner=${owner#generation=}
-      owner=${owner%% *}
-      case "$owner" in ''|0|*[!0-9]*) return 1 ;; esac
-      return 0
-      ;;
-    *) return 1 ;;
-  esac
-}
-
-# fm_pi_extension_owns_supervision <state> <root>
-# True when a LIVE Pi session owns supervision continuity for this home: both
-# primary extensions are loaded at their current on-disk builds by the process
-# recorded in this home's session lock, and that process is still alive.
-# Requiring the turn-end guard extension too is deliberate - it is the structural
-# backstop that catches a cycle the watch extension failed to restore, so a home
-# missing it has no benign hand-off to tolerate.
-fm_pi_extension_owns_supervision() {
-  fm_extension_pair_owns_supervision "$1" "$2/.pi/extensions" \
-    "fm-primary-pi-watch.ts:.pi-watch-extension-loaded:active" \
-    "fm-primary-turnend-guard.ts:.pi-turnend-extension-loaded"
-}
-
-# fm_omp_extension_owns_supervision <state> <root>
-# The omp (Oh My Pi) primary's proof, keyed on its own two tracked extensions
-# under .omp/extensions/ and their own state markers. It is a separate proof on
-# purpose: omp must never inherit the Pi tolerance by accident, and a Pi home
-# never satisfies the omp markers. Both proofs bind to the pid in state/.lock,
-# so a session on one harness cannot vouch for a home held by the other.
-fm_omp_extension_owns_supervision() {
-  fm_extension_pair_owns_supervision "$1" "$2/.omp/extensions" \
-    "fm-primary-omp-watch.ts:.omp-watch-extension-loaded" \
-    "fm-primary-turnend-guard.ts:.omp-turnend-extension-loaded"
-}
-
-# fm_extension_owns_supervision <state> <root>
-# The extension-model proof the verdict below consults: whichever extension
-# family's markers the lock-owning session recorded. Exactly one family can
-# match because both bind to the same lock pid.
-fm_extension_owns_supervision() {
-  fm_pi_extension_owns_supervision "$1" "$2" || fm_omp_extension_owns_supervision "$1" "$2"
-}
-
-fm_extension_pair_owns_supervision() {  # <state> <extension-dir> <source:marker[:phase]>...
-  local state=$1 dir=$2 lock session_pid pair source rest marker phase version
-  shift 2
-  lock="$state/.lock"
-  for pair in "$@"; do
-    source=${pair%%:*}
-    rest=${pair#*:}
-    marker=${rest%%:*}
-    phase=
-    [ "$marker" = "$rest" ] || phase=${rest#*:}
-    version=$(fm_pi_extension_version "$dir/$source") || return 1
-    fm_pi_extension_loaded "$state/$marker" "$version" "$lock" "$phase" || return 1
-  done
-  session_pid=$(sed -n '1p' "$lock" 2>/dev/null)
-  # A Windows-tagged holder is outside this process table, so kill -0 cannot
-  # see it. Only a win:-shaped value loads the session-lock library, so a POSIX
-  # home's verdict stays exactly the local liveness test below.
-  case "$session_pid" in
-    win:*)
-      if ! command -v fm_harness_pid_alive >/dev/null 2>&1; then
-        # An analysis boundary, as in fm-lease-lib.sh: the session-lock library
-        # is linted in its own right, and following it here would re-analyze it
-        # for every consumer of this widely sourced library.
-        # shellcheck source=/dev/null
-        . "$FM_WAKE_LIB_DIR/fm-session-lock-lib.sh"
-      fi
-      fm_session_pid_valid "$session_pid" || return 1
-      fm_harness_pid_alive "$session_pid"
-      return
-      ;;
-  esac
-  fm_pid_alive "$session_pid"
-}
-
-# Away-mode supervision evidence. While state/.afk exists the away-mode daemon
-# (bin/fm-supervise-daemon.sh) owns supervision: it runs bin/fm-watch.sh
-# one-shot, so the watcher exits on EVERY wake and the daemon starts its
-# replacement. Between those cycles no watcher process holds the watch lock,
-# with nothing at all wrong - the supervisor is the daemon, and the watcher is
-# its restarting child.
-#
-# fm_afk_daemon_owns_supervision <state>
-# True when away mode is active AND a live, identity-matched daemon holds this
-# home's singleton daemon lock. The identity match is the same discipline the
-# watcher lock uses (fm_watcher_lock_matches_pid): a recycled pid, a lock left
-# by a killed daemon, or a daemon that never recorded its identity all fail it,
-# so only a daemon process that is genuinely still running counts as ownership.
-# This proves an OWNER, never freshness: callers keep their own beacon test, so
-# a daemon that stops restarting its watcher still fails supervision once the
-# beacon passes grace.
-fm_afk_daemon_owns_supervision() {
-  local state=$1 lockdir pid recorded current
-  [ -e "$state/.afk" ] || return 1
-  lockdir="$state/.supervise-daemon.lock"
-  pid=$(cat "$lockdir/pid" 2>/dev/null) || return 1
-  fm_pid_alive "$pid" || return 1
-  recorded=$(cat "$lockdir/pid-identity" 2>/dev/null) || return 1
-  [ -n "$recorded" ] || return 1
-  current=$(fm_pid_identity "$pid" 2>/dev/null) || return 1
-  [ -n "$current" ] || return 1
-  [ "$current" = "$recorded" ]
-}
-
-# fm_afk_mode <state>
-# The single owner of reading state/.afk's declared mode. Always prints
-# exactly one of "away" or "quiet" and always succeeds - every caller gets a
-# definitive answer, never an error to handle. Presence/liveness stays owned
-# by fm_afk_daemon_owns_supervision and the raw `-e "$state/.afk"` checks
-# throughout the tree; this is the mode of an ALREADY-present flag.
-# "away" (today's return-on-any-unmarked-message behavior) is the safe
-# default: missing, empty, unreadable, or unrecognized content, and the
-# legacy bare-epoch-timestamp content written before mode existed, all read
-# as "away". Only an exact first-line "quiet" ever reads as "quiet" -
-# kunchenguid/firstmate#2356's standing captain-present quiet mode, entered
-# only through /quiet and exited only through an explicit /quiet off
-# (AGENTS.md section 8's away-mode stub).
-fm_afk_mode() {
-  local state=$1 mode
-  mode=$(head -n 1 "$state/.afk" 2>/dev/null) || { printf '%s\n' away; return 0; }
-  case "$mode" in
-    quiet) printf '%s\n' quiet ;;
-    *) printf '%s\n' away ;;
-  esac
-}
-
-# fm_watcher_supervision_verdict <state> <watch-path> [grace] [home] [root]
-# Model-aware "is supervision healthy right now" verdict for the pull warning
-# guard (bin/fm-guard.sh), NOT the arm layer or the turn-end guard. Sets:
-#   FM_WATCHER_VERDICT_OK      true when supervision is healthy for this model
-#   FM_WATCHER_VERDICT_REASON  when not ok, the true failing condition:
-#                              no-watcher   - a live watcher process is the real
-#                                             signal for this model but none holds
-#                                             the lock (the beacon is still fresh)
-#                              stale-beacon - the beacon is stale beyond grace or
-#                                             absent (a genuine supervision lapse)
-# autoarm: a fresh beacon within grace is healthy even with no live watcher,
-# because the watcher only runs between turns. A stale beacon is still healthy
-# while fm_autoarm_midturn_healthy proves a Claude auto-arm generation
-# explains the gap (a rewake bound to the current recovery generation and
-# live session lock), because turn-end re-arms.
-# Without that proof a stale or absent beacon is a genuine lapse.
-# extension: a live identity-matched watcher is the ordinary healthy state, but a
-# genuinely unheld lock is also healthy while the beacon is fresh AND a live Pi
-# session provably owns continuity (fm_extension_owns_supervision: the Pi or the
-# omp extension pair, whichever the lock-owning session recorded) - that is the
-# extension's own tear-down-and-respawn hand-off, which it retries and escalates
-# itself. A lock with any recorded pid remains down if the strict health check fails.
-# Without ownership proof an unheld lock is down exactly as before, so an unloaded,
-# version-drifted, or exited Pi session still alarms immediately, and a cycle the
-# extension never restores still alarms once the beacon passes grace.
-# persistent: require a live identity-matched watcher with a fresh beacon
-# (fm_watcher_healthy); a fresh leftover beacon with no live watcher is still down.
-# shellcheck disable=SC2034 # Read by callers after the function returns.
-FM_WATCHER_VERDICT_OK=false
-# shellcheck disable=SC2034 # Read by callers after the function returns.
-FM_WATCHER_VERDICT_REASON=stale-beacon
-fm_watcher_supervision_verdict() {
-  local state=$1 watch=$2 grace=${3:-${FM_GUARD_GRACE:-300}} home=${4:-$FM_HOME}
-  local root=${5:-$FM_ROOT}
-  local beat age fresh=false model
-  FM_WATCHER_VERDICT_OK=false
-  FM_WATCHER_VERDICT_REASON=stale-beacon
-  beat="$state/.last-watcher-beat"
-  age=$(fm_path_age "$beat")
-  # A beacon stamped slightly ahead of this clock read is fresh, as in fm_watcher_healthy.
-  case "$age" in -[0-9]*) age=0 ;; esac
-  case "$age" in
-    ''|*[!0-9]*) ;;
-    *) [ "$age" -lt "$grace" ] && fresh=true ;;
-  esac
-  model=$(fm_supervision_model)
-  if [ "$model" = autoarm ]; then
-    if [ "$fresh" = true ] || fm_autoarm_midturn_healthy "$state" "$grace"; then
-      FM_WATCHER_VERDICT_OK=true
-    fi
-    return 0
-  fi
-  if fm_watcher_healthy "$state" "$watch" "$grace" "$home"; then
-    # shellcheck disable=SC2034 # Read by callers after the function returns.
-    FM_WATCHER_VERDICT_OK=true
-  elif [ "$fresh" = true ]; then
-    if [ "$model" = extension ] && fm_watcher_lock_unheld "$state" \
-      && fm_extension_owns_supervision "$state" "$root"; then
-      # shellcheck disable=SC2034 # Read by callers after the function returns.
-      FM_WATCHER_VERDICT_OK=true
-    else
-      # shellcheck disable=SC2034 # Read by callers after the function returns.
-      FM_WATCHER_VERDICT_REASON=no-watcher
-    fi
-  fi
-  return 0
-}
-
-# fm_watcher_healthy above is the PID-STRICT primitive: true only when a live,
-# identity-matched watcher PROCESS holds this home's lock with a fresh beacon. The
-# arm layer (bin/fm-watch-arm.sh, bin/fm-claude-stop-autoarm.sh) needs exactly
-# that - it decides whether to start, attach to, or replace a real watcher
-# process, so a leftover beacon must never satisfy it. bin/fm-turnend-guard.sh
-# also keeps this strict check because it fires at the turn boundary where the
-# auto-arm brings a fresh watcher up. The pull warning (bin/fm-guard.sh) fires
-# mid-turn, where the auto-arm model runs no watcher at all, so it wants a
-# different, model-aware question:
-
-# fm_supervision_model
-# Print the supervision model of this home's PRIMARY harness:
-#   autoarm     Claude, Cursor, and opted-in native Codex Stop-hook parks: the
-#               watcher is armed at each turn end and exits on its wake, so it
-#               runs only BETWEEN turns. Mid-turn a fresh beacon with no live
-#               watcher process is healthy, and a stale beacon is still healthy
-#               while a Claude auto-arm generation explains the gap
-#               (fm_autoarm_midturn_healthy).
-#   extension   Pi (and pi-signed): .pi/extensions/fm-primary-pi-watch.ts owns
-#               continuity. It tears the watcher down on every actionable wake and
-#               spawns the replacement itself, so a genuinely unheld singleton lock
-#               is healthy during that hand-off only with extension ownership and a
-#               fresh beacon. Any held but unhealthy lock remains down.
 #   unverified  PiG: its extension markers prove process identity only; until its
 #               supervision lifecycle is verified, no health verdict is available.
 #   persistent  every other harness (codex foreground checkpoint, opencode/grok
@@ -1114,10 +828,12 @@ fm_lock_try_create() {
     FM_LOCK_PENDING_PREVIOUS_PID=${!:-}
     # Newer bash can enter EXIT before the child finishes. A process
     # substitution exposes its pid even before read returns the owner path.
-    if ! IFS= read -r ownerdir < <(fm_lock_owner_dir "$lockdir"); then
-      fm_lock_discard_owner "$ownerdir"
+    # Frame mktemp's output with NUL so embedded newlines stay in the path.
+    if ! IFS= read -r -d '' ownerdir < <(fm_lock_owner_dir "$lockdir" && printf '\0'); then
+      fm_lock_discard_owner "${ownerdir%$'\n'}"
       return 1
     fi
+    ownerdir=${ownerdir%$'\n'}
     FM_LOCK_PENDING_PID=$!
     if ! wait "$FM_LOCK_PENDING_PID" 2>/dev/null; then
       fm_lock_discard_owner "$ownerdir"
@@ -1805,8 +1521,11 @@ fm_recovery_marker_handover_restore() {  # <marker> <snapshot-token> <snapshot-s
 # than the dead holder's pid-start inside the directory. Hex keeps the same
 # start-time identity portable in filenames. Legacy names and unavailable
 # probes keep the PID-only answer; only a proven mismatch permits takeover.
+# A link whose owner directory vanished with no tombstone has nothing to rename,
+# so recreating that directory (mkdir is exclusive) elects its one reaper, which
+# then applies the ordinary stale-owner checks.
 fm_lock_reap_dead_link() {
-  local lockdir=$1 owner pid token tomb current reaper recorded start
+  local lockdir=$1 owner pid token tomb current reaper recorded start made=
   if [ -d "$lockdir" ] && [ ! -L "$lockdir" ]; then
     fm_lock_remove_path "$lockdir" stale
     return
@@ -1814,12 +1533,8 @@ fm_lock_reap_dead_link() {
   [ -L "$lockdir" ] || return 1
   owner=$(fm_lock_link_owner "$lockdir" 2>/dev/null) || return 1
   fm_current_pid current || return 1
-  if [ -d "$owner" ]; then
-    pid=$(cat "$owner/pid" 2>/dev/null || true)
-    fm_lock_recheck_stale_owner "$lockdir" "$owner" "$pid" || return 1
-    token=$owner
-  else
-    token=
+  token=
+  if [ ! -d "$owner" ]; then
     for tomb in "$owner".reaped.*; do
       [ -d "$tomb" ] || continue
       reaper=${tomb##*.reaped.}
@@ -1837,7 +1552,23 @@ fm_lock_reap_dead_link() {
       fi
       token=$tomb
     done
-    [ -n "$token" ] || return 1
+    if [ -z "$token" ]; then
+      (umask 077; mkdir "$owner") 2>/dev/null || return 1
+      made=1
+      # A reaper that won between the scan above and this mkdir still holds its
+      # tombstone while the link stands.
+      for tomb in "$owner".reaped.*; do
+        [ ! -d "$tomb" ] || { rmdir "$owner" 2>/dev/null; return 1; }
+      done
+    fi
+  fi
+  if [ -z "$token" ]; then
+    pid=$(cat "$owner/pid" 2>/dev/null || true)
+    if ! fm_lock_recheck_stale_owner "$lockdir" "$owner" "$pid"; then
+      [ -z "$made" ] || rmdir "$owner" 2>/dev/null
+      return 1
+    fi
+    token=$owner
   fi
   tomb="$owner.reaped.$current"
   start=$(fm_pid_start_time "$current" 2>/dev/null || true)

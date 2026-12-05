@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # fm-account-quota-lib.sh - the single owner of measuring each account a home
-# declares in a runner's account list (config/claude-accounts or
-# config/codex-accounts), in isolation, and printing each one's quota facts.
-# Sourced by bin/fm-claude-account-quota.sh and bin/fm-codex-account-quota.sh,
-# which own only their argument parsing.
+# declares in a runner's account list (config/claude-accounts,
+# config/codex-accounts, or config/agy-accounts), in isolation, and printing
+# each one's quota facts.
+# Sourced by bin/fm-claude-account-quota.sh, bin/fm-codex-account-quota.sh,
+# and bin/fm-agy-account-quota.sh, which own only their argument parsing.
 #
 # fm_account_quota_report <harness> <config-dir> <model>
 # For every declared entry, in file order, runs
@@ -11,45 +12,10 @@
 # where <VAR> is CLAUDE_CONFIG_DIR, CODEX_HOME, or HOME and <root> is the
 # entry's own directory, or ~/.claude, ~/.codex, or $HOME for `ordinary`.
 # A non-default agy HOME also gets fm_worker_account_agy_env's assignment.
-# --profile-only (Claude and Codex) reads only
-# that root's credential file (no Keychain, refresh, fallback, or cache), so
-# each row is that account's own quota and never the ambient account's; a root
-# quota-axi cannot read there, such as an `ordinary` Claude login kept in the
-# macOS Keychain, is reported unmeasured. QUOTA_AXI_SNAPSHOT is removed from
-# each read so a fixture for one account cannot answer for all. quota-axi exits
-# nonzero when it cannot measure a provider, for example when the vendor
-# rate-limits the quota endpoint, yet still prints a valid snapshot naming that
-# state; such a snapshot is kept, so the account is reported unmeasured with the
-# vendor's own reason rather than as an unreadable root.
 #
-# Each entry binds to its own snapshot's <harness> row and to the scopes that
-# bound <model>: all_models/all_products plus model:<id> and product:<id> for
-# the bare id. This prints facts only; it never judges eligibility or picks an
-# account. The quota-array-dispatch skill applies its gates and spendPriority
-# ranking to these rows and chooses the --account to pass.
-#
-# Output (stdout, TOON-style block), one or more lines per declared entry in
-# file order:
-#   <harness>-account-quota:
-#     row: <entry>  root=<dir>  scope=<scope>  status=..  remaining=..%  spendPriority=..  runway=..  usableRunwaySeconds=..  confidence=..
-#     row: <entry>  root=<dir>  uncertainty: <why this account is not fully measured>
-#   usableRunwaySeconds is that scope's own runway time from the same snapshot,
-#   printed whenever quota-axi reports it and always for projected_exhaustion,
-#   where `-` means the snapshot gave no finite time. confidence is the
-#   runway's projectionConfidence, the default TOON's confidence column.
-#   Uncertainty names a failed or invalid read, quota-axi's own unknown or
-#   rate-limited state and reason, a missing <harness> row, or no applicable
-#   scope. A missing quota-axi prints `error: quota-axi not installed` in the
-#   block. Readings return 0. Returns 2, with one error, for a missing jq, an
-#   absent list, or a list that bin/fm-worker-account-lib.sh refuses, which is
-#   actionable, never selected around.
-#
-# Data only: this never launches a runner, checks a sign-in, writes a
-# credential, or changes any home or account file. bin/fm-spawn.sh runs the
-# sign-in check for the account a launch names.
-#
-# FM_ACCOUNT_QUOTA_SECONDS bounds each read (default 60); for Claude, the older
-# FM_CLAUDE_ACCOUNT_QUOTA_SECONDS is honored when FM_ACCOUNT_QUOTA_SECONDS is unset.
+# FM_ACCOUNT_QUOTA_SECONDS bounds each read (default 60); per-harness
+# FM_CLAUDE_ACCOUNT_QUOTA_SECONDS and FM_AGY_ACCOUNT_QUOTA_SECONDS are honored
+# when FM_ACCOUNT_QUOTA_SECONDS is unset.
 
 # shellcheck source=bin/fm-worker-account-lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-worker-account-lib.sh"
@@ -60,6 +26,7 @@ fm_account_quota_report() {
   local harness=$1 config=$2 model=$3 file var listed work entry root agy_env error rc=0 seconds=60
   local -a quota_args
   [ "$harness" != claude ] || seconds=${FM_CLAUDE_ACCOUNT_QUOTA_SECONDS:-60}
+  [ "$harness" != agy ] || seconds=${FM_AGY_ACCOUNT_QUOTA_SECONDS:-60}
   seconds=${FM_ACCOUNT_QUOTA_SECONDS:-$seconds}
   file=$(fm_worker_account_list_file "$harness") || {
     printf 'error: %s has no declared account list\n' "$harness" >&2
@@ -82,6 +49,9 @@ fm_account_quota_report() {
     printf 'error: cannot create a scratch directory\n' >&2
     return 2
   }
+
+  quota_args=(--provider "$harness" --profile-only --json)
+  [ "$harness" != agy ] || quota_args=(--provider "$harness" --json)
 
   # Every entry becomes {account, root, snapshot} or {account, root, error}.
   : > "$work/accounts.jsonl"

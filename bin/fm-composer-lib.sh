@@ -2296,6 +2296,7 @@ fm_composer_blocking_dialog() {  # <screen> -> dialog name
   local plain
   plain=$(printf '%s\n' "${1-}" | fm_composer_strip_ansi)
   _fm_composer_dialog_candidate "$plain" && _fm_composer_plain_blocking_dialog "$plain"
+}
 
 # fm_usage_limit_screen: name a pane that is stopped at a harness usage-limit
 # notice. Prints "resets <when as the pane words it>" (or "reset time not shown")
@@ -2337,8 +2338,6 @@ fm_usage_limit_screen() {  # <screen> -> resets <when>
     }
   ') || return 1
   printf '%s' "$out"
-}
-
 }
 
 # fm_composer_blocking_dialog_noted: print the name the latest classify wrote
@@ -2444,7 +2443,6 @@ EOF
     _fm_composer_hermes_state "$screen" "$styled"
     return
   fi
-  plain=$(printf '%s\n' "$screen" | fm_composer_strip_ansi)
   _fm_composer_scan_screen "$plain" "$cy" '' "$cortex_proven"
   # The lazy Cortex identity pass: only a caller that asked for it
   # (cortex=ask), has not yet supplied an identity, and sees a titled rounded

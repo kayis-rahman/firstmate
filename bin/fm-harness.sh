@@ -256,7 +256,7 @@ harness_process_verdict() {  # <pid>
     # is why detect_own keeps a marker that agrees on the family.
     pi-signed) echo "comm pi"; return ;;
     pi) echo "comm pi"; return ;;
-    pig) echo "comm pig"; return ;;
+      pig) echo "comm pig"; return ;;
     # agy (Antigravity CLI) has used the exact process names `agy` and
     # `antigravity` (verified, agy 1.5.20: the Homebrew wrapper launches a
     # process named antigravity). Anchored, never *agy* or *antigravity*, so
