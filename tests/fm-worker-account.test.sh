@@ -149,12 +149,6 @@ signed_in_codex_home() {
   printf '{}\n' > "$1/auth.json"
 }
 
-# signed_in_codex_home <dir>: a Codex home holding a stored login.
-signed_in_codex_home() {
-  mkdir -p "$1"
-  printf '{}\n' > "$1/auth.json"
-}
-
 # spawn_ship <id> [fm-spawn args...]: a ship spawn from HOME_DIR whose invoking
 # process carries an ambient signed-in Claude root and an ambient API key.
 spawn_ship() {
