@@ -28,6 +28,17 @@ type Settings struct {
 	EvidenceMaxAge int    // days
 	ScratchRoot    string // worker scratch parent; "" means the per-user default
 	ScratchIdleMin int    // a scratch folder changed within this many minutes is live
+
+	LogsDir     string // no-mistakes run logs
+	EvalDir     string // no-mistakes eval cases and pools
+	HistoryDir  string // where agent history is archived (the Pi share)
+	ProjectRoot string // folder of project clones; "" means <firstmate home>/projects
+
+	RunnerDiagMaxAge int // days a runner _diag log is kept
+	LogsMaxAge       int // days no-mistakes run logs are kept
+	EvalMaxAge       int // days no-mistakes eval folders are kept
+	HistoryMaxAge    int // days Claude and Codex history stays local
+	AgyHistoryMaxAge int // days Antigravity history stays local
 }
 
 var digits = regexp.MustCompile(`^[0-9]+$`)
@@ -141,6 +152,24 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		EvidenceDir:    filepath.Join(nmHome, "evidence"),
 		EvidenceMaxAge: 2,
 		ScratchIdleMin: 120,
+
+		LogsDir:          filepath.Join(nmHome, "logs"),
+		EvalDir:          filepath.Join(nmHome, "eval"),
+		HistoryDir:       "/Volumes/piworm/firstmate-history-archive",
+		RunnerDiagMaxAge: 7,
+		LogsMaxAge:       7,
+		EvalMaxAge:       14,
+		HistoryMaxAge:    14,
+		AgyHistoryMaxAge: 7,
+	}
+	days := map[string]*int{
+		"evidence-max-age-days":            &s.EvidenceMaxAge,
+		"scratch-idle-minutes":             &s.ScratchIdleMin,
+		"runner-diag-max-age-days":         &s.RunnerDiagMaxAge,
+		"no-mistakes-logs-max-age-days":    &s.LogsMaxAge,
+		"no-mistakes-eval-max-age-days":    &s.EvalMaxAge,
+		"history-max-age-days":             &s.HistoryMaxAge,
+		"antigravity-history-max-age-days": &s.AgyHistoryMaxAge,
 	}
 	lines, err := configLines(path)
 	if err != nil {
@@ -151,16 +180,12 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		if i := strings.IndexAny(line, " \t"); i >= 0 {
 			key, val = line[:i], unquote(strings.TrimSpace(line[i:]))
 		}
-		if key == "evidence-max-age-days" || key == "scratch-idle-minutes" {
+		if dst, ok := days[key]; ok {
 			n, err := strconv.Atoi(val)
 			if err != nil || n < 0 {
 				return s, fmt.Errorf("%s: invalid line: %s", path, line)
 			}
-			if key == "scratch-idle-minutes" {
-				s.ScratchIdleMin = n
-			} else {
-				s.EvidenceMaxAge = n
-			}
+			*dst = n
 			continue
 		}
 		p := expandHome(val, home)
@@ -176,6 +201,14 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 			s.EvidenceDir = p
 		case "scratch-root":
 			s.ScratchRoot = p
+		case "no-mistakes-logs-dir":
+			s.LogsDir = p
+		case "no-mistakes-eval-dir":
+			s.EvalDir = p
+		case "history-dir":
+			s.HistoryDir = p
+		case "project-root":
+			s.ProjectRoot = p
 		default:
 			return s, fmt.Errorf("%s: unknown setting: %s", path, key)
 		}

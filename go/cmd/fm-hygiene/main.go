@@ -5,7 +5,7 @@
 // Usage:
 //
 //	fm-hygiene report [--treehouse-root PATH]
-//	fm-hygiene sweep  [--yes] [--archive-builds] [--treehouse-root PATH]
+//	fm-hygiene sweep  [--yes] [--archive-builds] [--prune-remote-branches] [--treehouse-root PATH]
 //	fm-hygiene alarms
 //
 // alarms: read-only and cheap (df only), for bin/fm-watch.sh's early warning.
@@ -54,6 +54,30 @@
 //	                  archive's finished-task folders. Listed as an offer;
 //	                  removed only with --archive-builds --yes.
 //
+//	runner leftovers  _temp, _tool, and _actions folders of an idle runner
+//	                  (never while its Runner.Worker is live), and _diag logs
+//	                  older than runner-diag-max-age-days (7).
+//	no-mistakes       run logs older than no-mistakes-logs-max-age-days (7) for
+//	                  runs no-mistakes reports as ended, and eval cases and
+//	                  pools older than no-mistakes-eval-max-age-days (14) that
+//	                  no process names. Run evidence keeps evidence-max-age-days.
+//	project branches  in each clone under project-root (default
+//	                  <home>/projects): local branches merged into the default
+//	                  branch, or whose upstream is gone and whose PR is merged
+//	                  or closed. Never the default branch or one a worktree has
+//	                  checked out. Remote branches only with
+//	                  --prune-remote-branches, when their PR is merged or closed.
+//	lavish sessions   open Lavish sessions whose board file no longer exists are
+//	                  ended through the Lavish server.
+//	agent history     Claude and Codex sessions older than history-max-age-days
+//	                  (14) and Antigravity's older than
+//	                  antigravity-history-max-age-days (7) are packed into one
+//	                  tar per tool under history-dir (default
+//	                  /Volumes/piworm/firstmate-history-archive), read back and
+//	                  verified, then removed locally. An unmounted share keeps
+//	                  everything. Claude's per-project memory is never touched.
+//
+// report lists the same cleanup items as candidates; only sweep --yes acts.
 // Videos are never deleted: they are moved under <archive>/videos/, and when
 // that is not possible the item holding them stays. Simulator folders and keep
 // list paths are never touched. An absent or unmounted archive keeps every item

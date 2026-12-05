@@ -4104,6 +4104,13 @@ evidence-dir ~/.no-mistakes/evidence
 evidence-max-age-days 2
 scratch-root /private/tmp/claude-501/s
 scratch-idle-minutes 120
+runner-diag-max-age-days 7
+no-mistakes-logs-max-age-days 7
+no-mistakes-eval-max-age-days 14
+history-max-age-days 14
+antigravity-history-max-age-days 7
+history-dir /Volumes/piworm/firstmate-history-archive
+project-root ~/Documents/workspace/firstmate/projects
 ```
 
 `runner-work-root` may repeat and names GitHub Actions runner work folders whose `.gocache` and `.gomodcache` are removed only while that runner has no `Runner.Worker` process.
@@ -4112,7 +4119,15 @@ scratch-idle-minutes 120
 `scratch-root` is the parent of worker session scratch folders, by default `/private/tmp/claude-<uid>/s`.
 A session folder is removed only when its session is no longer live: no process names the folder in its command line or working directory, and nothing in it changed within `scratch-idle-minutes`.
 Videos inside a removed folder move to the archive first, like any other removal.
-Defaults when absent: the values above.
+Defaults when absent: the values above, except `project-root`, which defaults to `<home>/projects`; `no-mistakes-logs-dir` and `no-mistakes-eval-dir` also exist for a store outside `~/.no-mistakes`.
+
+The cleanup routines below are listed by `report` as candidates and acted on only by `sweep --yes`:
+
+- Idle runners: the `_temp`, `_tool`, and `_actions` folders of a runner work folder go only while that runner has no `Runner.Worker`, and `_diag` logs older than `runner-diag-max-age-days` go.
+- no-mistakes: run logs older than `no-mistakes-logs-max-age-days` go for runs no-mistakes reports as ended, and eval cases and pools older than `no-mistakes-eval-max-age-days` go unless a process names them.
+- Project branches: in each clone under `project-root`, local branches merged into the default branch go, as do branches whose upstream is gone and whose PR is merged or closed; the default branch and any branch a worktree has checked out never do. Remote branches go only with `sweep --yes --prune-remote-branches`, and only when their PR is merged or closed.
+- Lavish sessions whose board file no longer exists are ended through the Lavish server.
+- Agent history: Claude and Codex sessions older than `history-max-age-days`, and Antigravity's older than `antigravity-history-max-age-days`, are packed into one tar per tool under `history-dir`, read back and verified, then removed locally; an unmounted share keeps everything, and Claude's per-project memory is never touched.
 
 `config/hygiene-keep` lists one path per line that the sweep never touches, including everything below it:
 
