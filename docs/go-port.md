@@ -156,6 +156,7 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-discord-front-desk-gate.sh | 38 | executed | helper | ported (full parity) |
 | bin/fm-discord-poll.sh | 38 | executed | helper | shell |
 | bin/fm-disk-limits-lib.sh | 25 | sourced | library | shell |
+| bin/fm-deskpad-guard.sh | 109 | executed | helper | shell wrapper over Go core `go/cmd/fm-deskpad-guard` |
 | bin/fm-dispatch-resolve.sh | 796 | executed | helper | shell |
 | bin/fm-doc-audience-check.sh | 269 | executed | helper | shell |
 | bin/fm-dod-lib.sh | 1282 | sourced | library | shell |
