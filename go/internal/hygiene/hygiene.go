@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	usage       = "Usage: fm-hygiene report [--treehouse-root PATH] | sweep [--yes] [--archive-builds] [--prune-remote-branches] [--treehouse-root PATH] | alarms"
+	usage       = "Usage: fm-hygiene report [--treehouse-root PATH] | sweep [--yes] [--archive-builds] [--prune-remote-branches] [--old-slot-days N] [--treehouse-root PATH] | alarms (report also takes --old-slot-days N; default 3, 0 turns old-slot cleanup off)"
 	gb    int64 = 1 << 30
 	// alarms calls a mount "near" while it is within this of its threshold.
 	clearMarginGB = 2
@@ -37,6 +37,9 @@ type env struct {
 	projects                  string // folder of project clones
 	yes, builds, pruneRemote  bool
 	freed                     int64
+	oldDays                   int      // an unlanded slot idle this many days is archived, then removed
+	cwds                      []string // working folders of live processes, read once by lsof
+	floorBytes                int64    // replaces the archive free-space floor when set (tests)
 }
 
 // Main runs one fm-hygiene command and returns its exit status.
@@ -70,6 +73,7 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) i
 		config:   or(getenv("FM_CONFIG_OVERRIDE"), filepath.Join(home, "config")),
 		userHome: getenv("HOME"),
 	}
+	e.oldDays = defaultOldSlotDays
 	e.cwd, _ = os.Getwd()
 	e.treehouseRoot = or(getenv("FM_TREEHOUSE_ROOT_OVERRIDE"), or(getenv("TREEHOUSE_ROOT"), e.userHome))
 	for i := 0; i < len(args); i++ {
@@ -77,6 +81,14 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) i
 		case args[i] == "--treehouse-root" && i+1 < len(args):
 			i++
 			e.treehouseRoot = args[i]
+		case args[i] == "--old-slot-days" && i+1 < len(args):
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 0 {
+				fmt.Fprintln(stderr, usage)
+				return 2
+			}
+			e.oldDays = n
 		case cmd == "sweep" && (args[i] == "--yes" || args[i] == "-y"):
 			e.yes = true
 		case cmd == "sweep" && args[i] == "--archive-builds":
@@ -280,6 +292,13 @@ func (e *env) report() {
 				status, class = why, "held-live ("+why+")"
 			default:
 				status, class = "kept", why+" (NEVER TOUCH)"
+				if oldSlotKind(why) {
+					if idle, reason := e.oldSlotCheck(s); reason == "" {
+						status, class = "old-unlanded", fmt.Sprintf("%s, idle %s: sweep archives it to %s, then removes it", why, idleText(idle), filepath.Join(e.settings.ArchiveDir, "treehouse-slots"))
+					} else {
+						class = why + " (NEVER TOUCH: " + reason + ")"
+					}
+				}
 			}
 		}
 		lease := ""
@@ -584,18 +603,27 @@ func (e *env) slotVerdict(s slot) (string, []string) {
 	}
 	// treehouse ignores ignored files; a video among them moves to the archive
 	// first, so the slot is no longer stuck for it and no video is lost.
-	found, err := videos(s.path)
+	untracked, err := untrackedVideos(s.path)
 	if err != nil {
 		return "unreadable", nil
 	}
+	return "", untracked
+}
+
+// untrackedVideos lists the videos in a slot that git does not track.
+func untrackedVideos(path string) ([]string, error) {
+	found, err := videos(path)
+	if err != nil {
+		return nil, err
+	}
 	var untracked []string
 	for _, v := range found {
-		rel, _ := filepath.Rel(s.path, v)
-		if _, err := run(time.Minute, s.path, "git", "ls-files", "--error-unmatch", "--", rel); err != nil {
+		rel, _ := filepath.Rel(path, v)
+		if _, err := run(time.Minute, path, "git", "ls-files", "--error-unmatch", "--", rel); err != nil {
 			untracked = append(untracked, v)
 		}
 	}
-	return "", untracked
+	return untracked, nil
 }
 
 func (e *env) sweepSlots() {
@@ -606,6 +634,21 @@ func (e *env) sweepSlots() {
 			continue
 		}
 		why, vids := e.slotVerdict(s)
+		kind, destroy := "merged", []string{"destroy", s.path, "--yes"}
+		if oldSlotKind(why) {
+			idle, reason := e.oldSlotCheck(s)
+			if reason != "" {
+				fmt.Fprintf(e.out, "skip slot %s: %s (%s)\n", label, why, reason)
+				continue
+			}
+			var err error
+			if vids, err = untrackedVideos(s.path); err != nil {
+				fmt.Fprintf(e.out, "skip slot %s: %s (videos unreadable)\n", label, why)
+				continue
+			}
+			why, kind = "", fmt.Sprintf("%s, idle %s; archived first", why, idleText(idle))
+			destroy = append(destroy, "--include-unlanded")
+		}
 		if why != "" {
 			fmt.Fprintf(e.out, "skip slot %s: %s\n", label, why)
 			continue
@@ -616,9 +659,17 @@ func (e *env) sweepSlots() {
 			if len(vids) > 0 {
 				note = fmt.Sprintf(" [%d video(s) move to the archive first]", len(vids))
 			}
-			fmt.Fprintf(e.out, "would remove slot %s size=%s [merged]%s\n", label, human(size), note)
+			fmt.Fprintf(e.out, "would remove slot %s size=%s [%s]%s\n", label, human(size), kind, note)
 			e.freed += size
 			continue
+		}
+		if kind != "merged" {
+			dest, branch, err := e.preserveSlot(s)
+			if err != nil {
+				fmt.Fprintf(e.out, "skip slot %s: could not archive its unlanded work: %v\n", label, err)
+				continue
+			}
+			fmt.Fprintf(e.out, "archived slot pool=%s slot=%s branch=%s -> %s\n", s.pool, s.name, branch, dest)
 		}
 		if len(vids) > 0 {
 			if err := archiveReady(e.settings.ArchiveDir); err != nil {
@@ -639,7 +690,7 @@ func (e *env) sweepSlots() {
 				continue
 			}
 		}
-		out, err := run(10*time.Minute, "/", "treehouse", "destroy", s.path, "--yes")
+		out, err := run(10*time.Minute, "/", "treehouse", destroy...)
 		if err != nil || exists(s.path) {
 			lines := strings.Split(strings.TrimSpace(out), "\n")
 			fmt.Fprintf(e.out, "skip slot %s: treehouse did not remove it: %s\n", label, strings.TrimSpace(lines[len(lines)-1]))
