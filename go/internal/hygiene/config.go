@@ -28,6 +28,9 @@ type Settings struct {
 	EvidenceMaxAge int    // days
 	ScratchRoot    string // worker scratch parent; "" means the per-user default
 	ScratchIdleMin int    // a scratch folder changed within this many minutes is live
+	TmpRoot        string // shared temp folder holding stray build folders; "" means /private/tmp (macOS) or /tmp
+	DerivedDataDir string // Xcode DerivedData
+	WorktreesDir   string // no-mistakes run copies
 
 	LogsDir     string // no-mistakes run logs
 	EvalDir     string // no-mistakes eval cases and pools
@@ -152,6 +155,8 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		EvidenceDir:    filepath.Join(nmHome, "evidence"),
 		EvidenceMaxAge: 2,
 		ScratchIdleMin: 120,
+		DerivedDataDir: filepath.Join(home, "Library", "Developer", "Xcode", "DerivedData"),
+		WorktreesDir:   filepath.Join(nmHome, "worktrees"),
 
 		LogsDir:          filepath.Join(nmHome, "logs"),
 		EvalDir:          filepath.Join(nmHome, "eval"),
@@ -201,6 +206,12 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 			s.EvidenceDir = p
 		case "scratch-root":
 			s.ScratchRoot = p
+		case "tmp-root":
+			s.TmpRoot = p
+		case "derived-data-dir":
+			s.DerivedDataDir = p
+		case "no-mistakes-worktrees-dir":
+			s.WorktreesDir = p
 		case "no-mistakes-logs-dir":
 			s.LogsDir = p
 		case "no-mistakes-eval-dir":

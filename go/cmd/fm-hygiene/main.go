@@ -46,10 +46,14 @@
 //	                  directory and nothing in it changed within
 //	                  scratch-idle-minutes (default 120). Videos move to the
 //	                  archive like any other removal.
-//	tool caches       the npm cache, the Go build cache, and the Homebrew
-//	                  download cache, each cleaned with the tool's own command
-//	                  (npm cache clean --force, go clean -cache, brew cleanup
-//	                  --prune=all) and listed with its size first.
+//	tool caches       the npm cache, the Go build cache, the Homebrew download
+//	                  cache, and the uv cache, each cleaned with the tool's own
+//	                  command (npm cache clean --force, go clean -cache, brew
+//	                  cleanup --prune=all, uv cache clean) and listed with its
+//	                  size first; report lists them too. The SwiftPM cache
+//	                  (~/Library/Caches/org.swift.swiftpm) has no usable clean
+//	                  command, so its folder is removed, never while a swift or
+//	                  xcodebuild process runs.
 //	runner caches     .gocache and .gomodcache folders under the runner work
 //	                  roots, never while that runner has a Runner.Worker.
 //	run evidence      no-mistakes evidence folders untouched for longer than the
@@ -77,6 +81,24 @@
 //	                  or closed. Never the default branch or one a worktree has
 //	                  checked out. Remote branches only with
 //	                  --prune-remote-branches, when their PR is merged or closed.
+//	xcode derived     project folders in derived-data-dir (default
+//	data              ~/Library/Developer/Xcode/DerivedData) whose recorded
+//	                  workspace is gone, has no info.plist, or is a no-mistakes
+//	                  run copy (no-mistakes-worktrees-dir) whose run
+//	                  no-mistakes reports completed, failed, or cancelled.
+//	                  Never while xcodebuild runs, a process names the folder,
+//	                  or it changed within scratch-idle-minutes.
+//	temp build        folders directly under tmp-root (default /private/tmp)
+//	folders           holding Xcode, Gradle, or Cargo build output, and
+//	                  puppeteer_dev_chrome_profile-* profiles, when idle for
+//	                  scratch-idle-minutes, named by no process command line or
+//	                  working directory, and not a mount point or holding one.
+//	mounted images    disk images mounted under tmp-root or scratch-root are
+//	                  listed with mount point, backing image, and size. Sweep
+//	                  runs hdiutil detach (no force) only when lsof shows no
+//	                  open files, the owning scratch session is not live, and
+//	                  the image is idle; the image file is removed only when it
+//	                  is under tmp-root or scratch-root.
 //	lavish sessions   open Lavish sessions whose board file no longer exists are
 //	                  ended through the Lavish server.
 //	agent history     Claude and Codex sessions older than history-max-age-days
@@ -102,7 +124,8 @@
 //	                  internal-threshold-gb <n>    (compat: threshold for /)
 //	                  external-volumes: <path> <gb> (compat)
 //	hygiene           runner-work-root, archive-dir, evidence-dir,
-//	                  evidence-max-age-days, scratch-root, scratch-idle-minutes
+//	                  evidence-max-age-days, scratch-root, scratch-idle-minutes,
+//	                  tmp-root, derived-data-dir, no-mistakes-worktrees-dir
 //	hygiene-keep      one path per line that sweep never touches
 //
 // The disk-limit ladder behind the alarm default is owned by

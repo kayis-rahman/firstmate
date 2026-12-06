@@ -4282,6 +4282,9 @@ evidence-dir ~/.no-mistakes/evidence
 evidence-max-age-days 2
 scratch-root /private/tmp/claude-501/s
 scratch-idle-minutes 120
+tmp-root /private/tmp
+derived-data-dir ~/Library/Developer/Xcode/DerivedData
+no-mistakes-worktrees-dir ~/.no-mistakes/worktrees
 runner-diag-max-age-days 7
 no-mistakes-logs-max-age-days 7
 no-mistakes-eval-max-age-days 14
@@ -4299,12 +4302,21 @@ A session folder is removed only when its session is no longer live: no process 
 Videos inside a removed folder move to the archive first, like any other removal.
 Defaults when absent: the values above, except `project-root`, which defaults to `<home>/projects`; `no-mistakes-logs-dir` and `no-mistakes-eval-dir` also exist for a store outside `~/.no-mistakes`.
 
+`tmp-root` is the shared temp folder checked for stray build folders and mounted images, by default `/private/tmp`.
+`derived-data-dir` is Xcode's DerivedData folder, and `no-mistakes-worktrees-dir` holds the no-mistakes run copies a DerivedData folder may point into.
+
 The cleanup routines below are listed by `report` as candidates and acted on only by `sweep --yes`:
 
 - Idle runners: the `_temp`, `_tool`, and `_actions` folders of a runner work folder go only while that runner has no `Runner.Worker`, and `_diag` logs older than `runner-diag-max-age-days` go.
 - no-mistakes: run logs older than `no-mistakes-logs-max-age-days` go for runs no-mistakes reports as ended, and eval cases and pools older than `no-mistakes-eval-max-age-days` go unless a process names them.
 - Project branches: in each clone under `project-root`, local branches merged into the default branch go, as do branches whose upstream is gone and whose PR is merged or closed; the default branch and any branch a worktree has checked out never do. Remote branches go only with `sweep --yes --prune-remote-branches`, and only when their PR is merged or closed.
 - Lavish sessions whose board file no longer exists are ended through the Lavish server.
+- Xcode DerivedData: a project folder goes only when its recorded workspace no longer exists or has no `info.plist`, or its workspace is a no-mistakes run copy whose run no-mistakes reports as completed, failed, or cancelled; nothing goes while an `xcodebuild` process runs or a process names the folder, and a folder changed within `scratch-idle-minutes` stays.
+  A workspace on an unmounted `/Volumes` disk keeps its folder.
+- Temp build folders: a folder directly under `tmp-root` that holds Xcode, Gradle, or Cargo build output, or is a `puppeteer_dev_chrome_profile-*` browser profile, goes only when nothing in it changed within `scratch-idle-minutes`, no process command line or working directory names it, the sweep is not running from it, and no volume is mounted on or inside it.
+- Mounted images: a disk image mounted under `tmp-root` or `scratch-root` is listed with its mount point, backing image, and size.
+  Sweep detaches it with `hdiutil detach` (never forced) only when no process holds files on the volume (`lsof`), the owning scratch session is no longer live, and the image is idle; a busy or live one is report-only.
+  The backing image is removed too only when it lies under `tmp-root` or `scratch-root`; an image elsewhere is left in place and named in the output.
 - Agent history: Claude and Codex sessions older than `history-max-age-days`, and Antigravity's older than `antigravity-history-max-age-days`, are packed into one tar per tool under `history-dir`, read back and verified, then removed locally; an unmounted share keeps everything, and Claude's per-project memory is never touched.
 
 `config/hygiene-keep` lists one path per line that the sweep never touches, including everything below it:
@@ -4315,7 +4327,8 @@ The cleanup routines below are listed by `report` as candidates and acted on onl
 /Volumes/Mac\ Extd/swing-trade-research
 ```
 
-The npm cache, the Go build cache, and the Homebrew download cache are listed with their size and cleaned with each tool's own command (`npm cache clean --force`, `go clean -cache`, `brew cleanup --prune=all`); a kept path is never cleaned.
+The npm cache, the Go build cache, the Homebrew download cache, and the uv cache are listed with their size, by both `report` and `sweep`, and cleaned with each tool's own command (`npm cache clean --force`, `go clean -cache`, `brew cleanup --prune=all`, `uv cache clean`); a kept path is never cleaned.
+The SwiftPM cache (`~/Library/Caches/org.swift.swiftpm`) has no clean command that works outside a package, so its folder is removed, and not while a Swift or Xcode build runs.
 
 Treehouse slots of every pool under the treehouse root go only through `treehouse destroy <path> --yes` without any `--include-*` flag, and only when no task record names the slot.
 Finished-task data folders (done or gone from the backlog, no `state/<id>.meta`) are packed except their top-level `.md` files into one verified tar in the archive.

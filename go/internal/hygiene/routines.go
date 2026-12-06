@@ -28,6 +28,12 @@ func (e *env) cleanup() {
 	e.sweepLavish()
 	fmt.Fprintln(e.out, "-- agent history --")
 	e.sweepHistory()
+	fmt.Fprintln(e.out, "-- xcode derived data --")
+	e.sweepDerivedData()
+	fmt.Fprintln(e.out, "-- temp build folders --")
+	e.sweepTmpBuilds()
+	fmt.Fprintln(e.out, "-- mounted images --")
+	e.sweepImages()
 }
 
 func ageCutoff(days int) time.Time { return time.Now().Add(-time.Duration(days) * 24 * time.Hour) }

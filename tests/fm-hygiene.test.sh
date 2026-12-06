@@ -20,6 +20,8 @@ unset TREEHOUSE_ROOT FM_TREEHOUSE_ROOT_OVERRIDE NM_HOME TASKS_AXI_BACKEND FM_STA
 HM="$tmp/home"
 AR="$tmp/archive"
 SCR="$tmp/scratch"
+TMPR="$tmp/tmproot"
+DD="$HOME/Library/Developer/Xcode/DerivedData"
 POOL="$HOME/.treehouse/demo-abc"
 RUNNER="$tmp/actions-runner-a"
 mkdir -p "$HM/state" "$HM/data" "$HM/config" "$tmp/stubs" "$POOL/1/demo" "$POOL/2/demo" "$POOL/3/demo" \
@@ -47,19 +49,59 @@ SH
 cat > "$tmp/stubs/no-mistakes" <<'SH'
 #!/usr/bin/env bash
 status=completed
-[ "$4" = OLDLIVE ] && status=running
+{ [ "$4" = OLDLIVE ] || [ "$4" = WTLIVE ]; } && status=running
 printf 'run:\n  id: "%s"\n  status: %s\n' "$4" "$status"
 SH
 cat > "$tmp/stubs/ps" <<SH
 #!/usr/bin/env bash
 [ ! -e "$tmp/worker" ] || echo "$RUNNER/bin/Runner.Worker"
 [ ! -e "$tmp/scratchlive" ] || echo "bash $SCR/live/run.sh"
+[ ! -e "$tmp/xcodebuild" ] || echo "/usr/bin/xcodebuild -scheme X"
+[ ! -e "$tmp/swiftbuild" ] || echo "/usr/bin/swift-build --package-path /x"
+[ ! -e "$tmp/pupalive" ] || echo "chrome --user-data-dir=$TMPR/puppeteer_dev_chrome_profile-live"
 SH
-printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/stubs/lsof"
+# lsof lists files open on busy-vol only; like the real one it exits 1 with nothing to list.
+cat > "$tmp/stubs/lsof" <<'SH'
+#!/usr/bin/env bash
+case "$*" in *busy-vol*) echo "COMMAND PID USER FD"; echo "bash 1 u cwd /x"; exit 0 ;; esac
+exit 1
+SH
+# macOS stubs: mount, hdiutil, and uv, so no real mount, disk image, or uv cache is read or changed.
+cat > "$tmp/stubs/mount" <<SH
+#!/usr/bin/env bash
+echo "/dev/disk1s1 on / (apfs, local)"
+echo "/dev/disk9s1 on $TMPR/xc-mounted (apfs, local, nodev)"
+for v in wool-a11y-vol busy-vol ext-vol stuck-vol; do echo "/dev/disk8s1 on $TMPR/\$v (apfs, local)"; done
+echo "/dev/disk7s1 on $SCR/live/scratchpad/avdvol (apfs, local)"
+SH
+cat > "$tmp/stubs/hdiutil" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = detach ]; then
+  echo "detach \$2" >> "$tmp/hdiutil.log"
+  case "\$2" in */stuck-vol) echo "hdiutil: couldn't unmount - Resource busy"; exit 16 ;; esac
+  exit 0
+fi
+img() { printf '================================================\nimage-path      : %s\nimage-type      : sparse disk image\n/dev/disk8\tGUID_partition_scheme\t\n/dev/disk8s1\tApple_APFS\t%s\n' "\$1" "\$2"; }
+echo "framework : 710"
+img "$TMPR/wool-a11y.sparseimage" "$TMPR/wool-a11y-vol"
+img "$TMPR/busy.sparseimage" "$TMPR/busy-vol"
+img "$tmp/extimg/ext.sparseimage" "$TMPR/ext-vol"
+img "$TMPR/stuck.sparseimage" "$TMPR/stuck-vol"
+img "$tmp/extimg/avd.sparseimage" "$SCR/live/scratchpad/avdvol"
+img "$tmp/extimg/other.dmg" "/Volumes/not-under-tmp"
+SH
 # Tool caches: stubs only, so no real npm, go, or brew cache is read or cleaned. go passes everything else through.
 TC="$tmp/toolcache"; REAL_GO=$(command -v go)
-mkdir -p "$TC/npm/_cacache" "$TC/go" "$TC/brew"
-for d in npm/_cacache go brew; do echo blob > "$TC/$d/blob"; done
+mkdir -p "$TC/npm/_cacache" "$TC/go" "$TC/brew" "$TC/uv" "$HOME/Library/Caches/org.swift.swiftpm"
+echo blob > "$HOME/Library/Caches/org.swift.swiftpm/blob"
+cat > "$tmp/stubs/uv" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  "cache dir") echo "$TC/uv" ;;
+  "cache clean") echo "uv \$*" >> "$tmp/tools.log"; rm -rf "$TC/uv" ;;
+esac
+SH
+for d in npm/_cacache go brew uv; do echo blob > "$TC/$d/blob"; done
 cat > "$tmp/stubs/npm" <<SH
 #!/usr/bin/env bash
 case "\$*" in
@@ -101,15 +143,41 @@ for run in OLDDONE OLDLIVE NEWDONE; do echo log > "$HOME/.no-mistakes/evidence/$
 touch -t 202601010000 "$HOME/.no-mistakes/evidence/OLD"*/log "$HOME/.no-mistakes/evidence/OLD"*
 echo o > "$AR/data-1/finished/simbuild/o"
 echo o > "$AR/data-1/queued/build/o"
-printf 'runner-work-root %s\narchive-dir %s\nscratch-root %s\n' "$RUNNER/_work" "$AR" "$SCR" > "$HM/config/hygiene"
+printf 'runner-work-root %s\narchive-dir %s\nscratch-root %s\ntmp-root %s\n' "$RUNNER/_work" "$AR" "$SCR" "$TMPR" > "$HM/config/hygiene"
 for n in dead live fresh pinned; do head -c 8192 /dev/zero > "$SCR/$n/scratchpad/big.bin"; done
 touch -t 202001010000 "$SCR/dead/scratchpad/big.bin" "$SCR/dead/scratchpad" "$SCR/dead" "$SCR/live/scratchpad/big.bin" "$SCR/live/scratchpad" "$SCR/live" "$SCR/pinned/scratchpad/big.bin" "$SCR/pinned/scratchpad" "$SCR/pinned"
-touch "$tmp/scratchlive"
+touch "$tmp/scratchlive" "$tmp/pupalive"
+# macOS leftovers: Xcode DerivedData, build folders and browser profiles in the temp folder, disk images mounted there
+mkdir -p "$DD/ModuleCache.noindex" "$HOME/proj/Real.xcodeproj" "$HOME/.no-mistakes/worktrees/repo1/WTDONE/App.xcodeproj" "$HOME/.no-mistakes/worktrees/repo1/WTLIVE/App.xcodeproj" "$tmp/extimg"
+dd_folder() { # <name> [workspace]
+  mkdir -p "$DD/$1/Build/Products"; head -c 4096 /dev/zero > "$DD/$1/Build/Products/o"
+  [ -z "${2:-}" ] || printf '<dict><key>WorkspacePath</key>\n<string>%s</string></dict>\n' "$2" > "$DD/$1/info.plist"
+}
+S=abcdefghijklmnopqrstuvwxyzab
+dd_folder "Gone-$S" /nonexistent/Wool.xcodeproj
+dd_folder "NoPlist-$S"
+dd_folder "Proj-$S" "$HOME/proj/Real.xcodeproj"
+dd_folder "RunDone-$S" "$HOME/.no-mistakes/worktrees/repo1/WTDONE/App.xcodeproj"
+dd_folder "RunLive-$S" "$HOME/.no-mistakes/worktrees/repo1/WTLIVE/App.xcodeproj"
+dd_folder "Fresh-$S" /nonexistent/Fresh.xcodeproj
+dd_folder "Pinned-$S" /nonexistent/Pinned.xcodeproj
+dd_folder "Volume-$S" /Volumes/fm-no-such-volume/Wool.xcodeproj
+find "$DD" -exec touch -t 202001010000 {} +
+touch "$DD/Fresh-$S" "$DD/Fresh-$S/info.plist" "$DD/Fresh-$S/Build/Products/o"
+for n in wool-dd-final xc-fresh xc-mounted xc-pinned; do mkdir -p "$TMPR/$n/Build/Products"; head -c 4096 /dev/zero > "$TMPR/$n/Build/Products/o"; done
+mkdir -p "$TMPR/gradle-out/.gradle" "$TMPR/gradle-live/build/outputs" "$TMPR/kayis-router-target/debug" "$TMPR/notes" "$TMPR/puppeteer_dev_chrome_profile-old" "$TMPR/puppeteer_dev_chrome_profile-live" "$TMPR/puppeteer_dev_chrome_profile-fresh"
+printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$TMPR/kayis-router-target/CACHEDIR.TAG"
+head -c 8192 /dev/zero > "$TMPR/kayis-router-target/debug/o"
+echo n > "$TMPR/notes/a.txt"; echo p > "$TMPR/puppeteer_dev_chrome_profile-old/Local State"; echo p > "$TMPR/puppeteer_dev_chrome_profile-live/Local State"; echo p > "$TMPR/puppeteer_dev_chrome_profile-fresh/Local State"
+echo g > "$TMPR/gradle-out/.gradle/g"; echo g > "$TMPR/gradle-live/build/outputs/g"
+for n in wool-dd-final xc-mounted xc-pinned gradle-out kayis-router-target notes puppeteer_dev_chrome_profile-old puppeteer_dev_chrome_profile-live; do find "$TMPR/$n" -exec touch -t 202001010000 {} +; done
+mkdir -p "$TMPR/wool-a11y-vol" "$TMPR/busy-vol" "$TMPR/ext-vol" "$TMPR/stuck-vol" "$SCR/live/scratchpad/avdvol"
+for img in "$TMPR/wool-a11y.sparseimage" "$TMPR/busy.sparseimage" "$TMPR/stuck.sparseimage" "$tmp/extimg/ext.sparseimage" "$tmp/extimg/avd.sparseimage"; do head -c 16384 /dev/zero > "$img"; touch -t 202001010000 "$img"; done
 printf 'internal / 20\nexternal /Volumes/Nope 3\n' > "$HM/config/disk-thresholds"
 
 hygiene() { FM_HOME="$HM" FM_ROOT_OVERRIDE="$ROOT" "$GO_HYGIENE" "$@"; }
 has() { grep -qF -- "$2" "$1" || fail "missing '$2' in: $(cat "$1")"; }
-snapshot() { find "$HOME" "$HM" "$AR" "$RUNNER" | LC_ALL=C sort; }
+snapshot() { find "$HOME" "$HM" "$AR" "$RUNNER" "$TMPR" "$tmp/extimg" | LC_ALL=C sort; }
 
 hygiene report > "$tmp/report"
 has "$tmp/report" 'disk: /Volumes/Nope unavailable'
@@ -121,6 +189,12 @@ has "$tmp/report" 'pool: demo-abc owner=this home scope=swept slots=3'
 has "$tmp/report" 'pool: fm-secondmate/abc/.treehouse/mate-pool owner=secondmate root abc scope=report-only slots=1'
 has "$tmp/report" "pool: $HOME/.treehouse/stray owner=unknown scope=report-only"
 has "$tmp/report" "status=report-only owner=secondmate root abc lease=mate-task"
+# the macOS leftovers and the new tool caches are listed by report with their size, nothing acted on
+has "$tmp/report" "would remove derived data $DD/Gone-$S size="
+has "$tmp/report" "would remove cargo folder $TMPR/kayis-router-target size="
+has "$tmp/report" "would detach image $TMPR/wool-a11y-vol image=$TMPR/wool-a11y.sparseimage size="
+has "$tmp/report" "would clean cache uv $TC/uv size="
+has "$tmp/report" "would clean cache swiftpm $HOME/Library/Caches/org.swift.swiftpm size="
 
 before=$(snapshot)
 hygiene sweep > "$tmp/dry"
@@ -146,6 +220,38 @@ has "$tmp/dry" "offer build output $AR/data-1/finished/simbuild size="
 has "$tmp/dry" "would remove scratch $SCR/dead size="
 has "$tmp/dry" "skip scratch $SCR/live: live session (a process uses it)"
 has "$tmp/dry" "skip scratch $SCR/fresh: changed within 120 min"
+# Xcode DerivedData: only a folder whose workspace is gone or is the copy of an ended no-mistakes run goes
+has "$tmp/dry" "would remove derived data $DD/Gone-$S size="
+has "$tmp/dry" "would remove derived data $DD/NoPlist-$S size="
+has "$tmp/dry" "would remove derived data $DD/RunDone-$S size="
+has "$tmp/dry" "skip derived data $DD/Proj-$S: its workspace still exists"
+has "$tmp/dry" "skip derived data $DD/RunLive-$S: its no-mistakes run is still going: run is running"
+has "$tmp/dry" "skip derived data $DD/Fresh-$S: changed within 120 min"
+has "$tmp/dry" "skip derived data $DD/Volume-$S: its volume is not mounted"
+! grep -q 'ModuleCache' "$tmp/dry" || fail "a DerivedData cache folder that is not a project was offered"
+# build folders and browser profiles in the temp folder: idle, unnamed by any process, not a mount point
+has "$tmp/dry" "would remove xcode folder $TMPR/wool-dd-final size="
+has "$tmp/dry" "would remove gradle folder $TMPR/gradle-out size="
+has "$tmp/dry" "would remove cargo folder $TMPR/kayis-router-target size="
+has "$tmp/dry" "would remove puppeteer profile folder $TMPR/puppeteer_dev_chrome_profile-old size="
+has "$tmp/dry" "skip puppeteer profile folder $TMPR/puppeteer_dev_chrome_profile-live: live session (a process uses it)"
+has "$tmp/dry" "skip puppeteer profile folder $TMPR/puppeteer_dev_chrome_profile-fresh: changed within 120 min"
+has "$tmp/dry" "skip xcode folder $TMPR/xc-mounted: a volume is mounted on it"
+has "$tmp/dry" "skip xcode folder $TMPR/xc-fresh: changed within 120 min"
+! grep -q "$TMPR/notes" "$tmp/dry" || fail "a folder that is not build output was offered"
+# mounted images: reported with the backing image and size; detached only when nothing holds the volume
+has "$tmp/dry" "would detach image $TMPR/wool-a11y-vol image=$TMPR/wool-a11y.sparseimage size="
+has "$tmp/dry" "(then remove the image)"
+has "$tmp/dry" "would detach image $TMPR/ext-vol image=$tmp/extimg/ext.sparseimage size="
+has "$tmp/dry" "(the image stays: outside the temp folders)"
+has "$tmp/dry" "skip image $TMPR/busy-vol image=$TMPR/busy.sparseimage size="
+has "$tmp/dry" ": files are open on it"
+has "$tmp/dry" "skip image $SCR/live/scratchpad/avdvol image=$tmp/extimg/avd.sparseimage size="
+has "$tmp/dry" ": live session (a process uses it)"
+! grep -q 'not-under-tmp' "$tmp/dry" || fail "an image mounted outside the temp folders was listed"
+[ ! -e "$tmp/hdiutil.log" ] || fail "dry run detached an image"
+has "$tmp/dry" "would clean cache uv $TC/uv size="
+has "$tmp/dry" "would clean cache swiftpm $HOME/Library/Caches/org.swift.swiftpm size="
 # tool caches are listed with their size and cleaner, and nothing is cleaned in a dry run
 has "$tmp/dry" "would clean cache npm $TC/npm/_cacache size="
 has "$tmp/dry" "would clean cache go $TC/go size="
@@ -158,8 +264,21 @@ hygiene sweep > "$tmp/busy"
 has "$tmp/busy" "skip cache $RUNNER/_work/repo/.gocache: its runner has a job running"
 rm "$tmp/worker"
 
+# a running xcodebuild keeps all DerivedData; a running swift build keeps the SwiftPM cache
+touch "$tmp/xcodebuild"
+hygiene sweep > "$tmp/xcb"
+has "$tmp/xcb" "skip derived data $DD: xcodebuild is running"
+has "$tmp/xcb" "skip cache swiftpm $HOME/Library/Caches/org.swift.swiftpm: a swift or xcode build is running"
+! grep -q 'would remove derived data' "$tmp/xcb" || fail "DerivedData offered while xcodebuild runs"
+rm "$tmp/xcodebuild"
+touch "$tmp/swiftbuild"
+hygiene sweep > "$tmp/swb"
+has "$tmp/swb" "skip cache swiftpm $HOME/Library/Caches/org.swift.swiftpm: a swift or xcode build is running"
+has "$tmp/swb" "would remove derived data $DD/Gone-$S size="
+rm "$tmp/swiftbuild"
+
 # keep list: nothing under or above a kept path goes
-printf '%s\n%s\n%s\n' "$RUNNER/_work/repo/.gocache/obj" "$POOL/1" "$SCR/pinned" > "$HM/config/hygiene-keep"
+printf '%s\n%s\n%s\n%s\n%s\n' "$RUNNER/_work/repo/.gocache/obj" "$POOL/1" "$SCR/pinned" "$DD/Pinned-$S" "$TMPR/xc-pinned" > "$HM/config/hygiene-keep"
 hygiene sweep --yes > "$tmp/kept"
 has "$tmp/kept" "skip slot demo-abc/1 $POOL/1/demo: kept by keep list"
 has "$tmp/kept" "skip cache $RUNNER/_work/repo/.gocache: kept by keep list"
@@ -169,8 +288,26 @@ has "$tmp/kept" "removed scratch $SCR/dead size="
 [ ! -e "$SCR/dead" ] || fail "dead scratch not removed"
 [ -d "$SCR/live" ] && [ -d "$SCR/fresh" ] && [ -d "$SCR/pinned" ] || fail "live, recent, or kept scratch removed"
 has "$tmp/kept" "cleaned cache npm $TC/npm/_cacache size="
-for c in "npm cache clean --force" "go clean -cache" "brew cleanup --prune=all"; do has "$tmp/tools.log" "$c"; done
+for c in "npm cache clean --force" "go clean -cache" "brew cleanup --prune=all" "uv cache clean"; do has "$tmp/tools.log" "$c"; done
 [ ! -e "$RUNNER/_work/repo/.gomodcache" ] || fail "read-only module cache not removed"
+# macOS leftovers: the leftover ones go; kept, live, recent, mounted, held, and not-build-output ones stay
+has "$tmp/kept" "skip derived data $DD/Pinned-$S: kept by keep list"
+has "$tmp/kept" "skip xcode folder $TMPR/xc-pinned: kept by keep list"
+for n in Gone NoPlist RunDone; do [ ! -e "$DD/$n-$S" ] || fail "leftover DerivedData $n not removed"; done
+for n in Proj RunLive Fresh Pinned Volume; do [ -d "$DD/$n-$S" ] || fail "DerivedData $n removed"; done
+[ -d "$DD/ModuleCache.noindex" ] || fail "DerivedData cache folder removed"
+for n in wool-dd-final gradle-out kayis-router-target puppeteer_dev_chrome_profile-old; do [ ! -e "$TMPR/$n" ] || fail "leftover temp folder $n not removed"; done
+for n in xc-fresh xc-mounted xc-pinned notes puppeteer_dev_chrome_profile-live puppeteer_dev_chrome_profile-fresh; do [ -d "$TMPR/$n" ] || fail "temp folder $n removed"; done
+has "$tmp/hdiutil.log" "detach $TMPR/wool-a11y-vol"
+has "$tmp/hdiutil.log" "detach $TMPR/ext-vol"
+! grep -q 'busy-vol\|avdvol' "$tmp/hdiutil.log" || fail "a held or live volume was detached"
+[ ! -e "$TMPR/wool-a11y.sparseimage" ] && [ ! -e "$TMPR/wool-a11y-vol" ] || fail "detached image under the temp folder not removed"
+[ -f "$tmp/extimg/ext.sparseimage" ] && [ ! -e "$TMPR/ext-vol" ] || fail "image outside the temp folders removed"
+has "$tmp/kept" "detach failed: hdiutil: couldn't unmount - Resource busy"
+[ -f "$TMPR/stuck.sparseimage" ] && [ -d "$TMPR/stuck-vol" ] || fail "image removed though detach failed"
+[ -f "$TMPR/busy.sparseimage" ] && [ -f "$tmp/extimg/avd.sparseimage" ] || fail "held or live image removed"
+has "$tmp/kept" "cleaned cache swiftpm $HOME/Library/Caches/org.swift.swiftpm size="
+[ ! -e "$HOME/Library/Caches/org.swift.swiftpm" ] || fail "SwiftPM cache not removed"
 [ ! -e "$HOME/.no-mistakes/evidence/OLDDONE" ] || fail "old run evidence not removed"
 [ -d "$HOME/.no-mistakes/evidence/OLDLIVE" ] || fail "active run evidence removed"
 [ -f "$HM/data/finished/report.md" ] && [ ! -e "$HM/data/finished/shots" ] || fail "finished data not packed"
@@ -192,7 +329,7 @@ hygiene sweep --yes --archive-builds > "$tmp/all"
 # an unmounted archive keeps the originals
 mkdir -p "$HM/data/finished/again"
 echo x > "$HM/data/finished/again/x"
-printf 'runner-work-root %s\narchive-dir /Volumes/fm-no-such-volume/a\nscratch-root %s\n' "$RUNNER/_work" "$SCR" > "$HM/config/hygiene"
+printf 'runner-work-root %s\narchive-dir /Volumes/fm-no-such-volume/a\nscratch-root %s\ntmp-root %s\n' "$RUNNER/_work" "$SCR" "$TMPR" > "$HM/config/hygiene"
 hygiene sweep --yes > "$tmp/noarchive"
 has "$tmp/noarchive" 'skip evidence finished: archive volume /Volumes/fm-no-such-volume is not mounted'
 [ -f "$HM/data/finished/again/x" ] || fail "originals removed without an archive"
@@ -216,7 +353,7 @@ if REAL_TH=$(PATH="$ORIG_PATH" command -v treehouse 2>/dev/null) && [ -n "$REAL_
       git push -q origin main 2>/dev/null && TREEHOUSE_ROOT="$TH/pool" "$REAL_TH" init >/dev/null 2>&1 &&
       echo exit | TREEHOUSE_ROOT="$TH/pool" "$REAL_TH" get >/dev/null 2>&1
   ) || fail "could not prepare the real treehouse pool"
-  printf 'archive-dir %s\nscratch-root %s\n' "$AR" "$TH/noscratch" > "$HM/config/hygiene"
+  printf 'archive-dir %s\nscratch-root %s\ntmp-root %s\n' "$AR" "$TH/noscratch" "$TH/noscratch" > "$HM/config/hygiene"
   slot=$(find "$TH/pool/.treehouse" -mindepth 2 -maxdepth 2 -type d | head -1)
   [ -d "$slot" ] || fail "real treehouse made no slot"
   hygiene sweep --treehouse-root "$TH/pool" > "$tmp/realdry"

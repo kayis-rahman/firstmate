@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -86,9 +87,11 @@ func (e *env) sweepScratch() {
 // ---- regenerable tool caches ----
 
 type toolCache struct {
-	tool  string
+	name  string
+	tool  string                 // "" when the cache has no tool to run
 	where func() (string, error) // the cache folder, asked from the tool itself
-	clean []string               // the tool's own clean command
+	clean []string               // the tool's own clean command; nil means remove the folder
+	busy  *regexp.Regexp         // a process line that means the cache is in use
 }
 
 func toolOutput(tool string, args ...string) func() (string, error) {
@@ -98,26 +101,34 @@ func toolOutput(tool string, args ...string) func() (string, error) {
 	}
 }
 
-func toolCaches() []toolCache {
+func (e *env) toolCaches() []toolCache {
 	return []toolCache{
-		{"npm", func() (string, error) {
+		{"npm", "npm", func() (string, error) {
 			p, err := toolOutput("npm", "config", "get", "cache")()
 			if p == "" || err != nil {
 				return "", err
 			}
 			return filepath.Join(p, "_cacache"), nil
-		}, []string{"npm", "cache", "clean", "--force"}},
-		{"go", toolOutput("go", "env", "GOCACHE"), []string{"go", "clean", "-cache"}},
-		{"brew", toolOutput("brew", "--cache"), []string{"brew", "cleanup", "--prune=all"}},
+		}, []string{"npm", "cache", "clean", "--force"}, nil},
+		{"go", "go", toolOutput("go", "env", "GOCACHE"), []string{"go", "clean", "-cache"}, nil},
+		{"brew", "brew", toolOutput("brew", "--cache"), []string{"brew", "cleanup", "--prune=all"}, nil},
+		{"uv", "uv", toolOutput("uv", "cache", "dir"), []string{"uv", "cache", "clean"}, nil},
+		// SwiftPM's purge command only runs inside a package, so its cache folder is removed.
+		{"swiftpm", "", func() (string, error) {
+			return filepath.Join(e.userHome, "Library", "Caches", "org.swift.swiftpm"), nil
+		}, nil, swiftProc},
 	}
 }
 
 func (e *env) sweepToolCaches() {
-	for _, c := range toolCaches() {
-		name := c.tool
-		if _, err := exec.LookPath(c.tool); err != nil {
-			fmt.Fprintf(e.out, "skip cache %s: %s is not installed\n", name, c.tool)
-			continue
+	live, liveErr := liveProcessText()
+	for _, c := range e.toolCaches() {
+		name := c.name
+		if c.tool != "" {
+			if _, err := exec.LookPath(c.tool); err != nil {
+				fmt.Fprintf(e.out, "skip cache %s: %s is not installed\n", name, c.tool)
+				continue
+			}
 		}
 		p, err := c.where()
 		if err != nil || !filepath.IsAbs(p) || !exists(p) {
@@ -128,9 +139,32 @@ func (e *env) sweepToolCaches() {
 			fmt.Fprintf(e.out, "skip cache %s %s: kept by keep list\n", name, p)
 			continue
 		}
+		if c.busy != nil {
+			if liveErr != nil {
+				fmt.Fprintf(e.out, "skip cache %s %s: %v\n", name, p, liveErr)
+				continue
+			}
+			if c.busy.MatchString(live) {
+				fmt.Fprintf(e.out, "skip cache %s %s: a swift or xcode build is running\n", name, p)
+				continue
+			}
+		}
 		size := diskBytes(p)
+		how := "remove the folder"
+		if c.clean != nil {
+			how = strings.Join(c.clean, " ")
+		}
 		if !e.yes {
-			fmt.Fprintf(e.out, "would clean cache %s %s size=%s [%s]\n", name, p, human(size), strings.Join(c.clean, " "))
+			fmt.Fprintf(e.out, "would clean cache %s %s size=%s [%s]\n", name, p, human(size), how)
+			e.freed += size
+			continue
+		}
+		if c.clean == nil {
+			if err := os.RemoveAll(p); err != nil {
+				fmt.Fprintf(e.out, "skip cache %s %s: %v\n", name, p, err)
+				continue
+			}
+			fmt.Fprintf(e.out, "cleaned cache %s %s size=%s\n", name, p, human(size))
 			e.freed += size
 			continue
 		}

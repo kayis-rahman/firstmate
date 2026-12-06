@@ -296,6 +296,8 @@ func (e *env) report() {
 	fmt.Fprintln(e.out, "-- cleanup candidates (sweep --yes acts on these) --")
 	plan := *e
 	plan.yes, plan.pruneRemote, plan.freed = false, false, 0
+	fmt.Fprintln(e.out, "-- tool caches --")
+	plan.sweepToolCaches()
 	plan.cleanup()
 	fmt.Fprintf(e.out, "cleanup candidates free (estimated): %s\n", human(plan.freed))
 }
