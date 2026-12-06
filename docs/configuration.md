@@ -4263,6 +4263,9 @@ While the file exists, the home's watcher also warns the supervisor once when a 
 These thresholds only warn.
 To hold new spawns, set the floor with `min-disk-gb` and `admit-spawns disk` in [`config/lane-capacity`](#lane-capacity-configlane-capacity); the alarm follows it.
 
+A `report` or `sweep` run that finds a mount under its threshold also queues one `check: disk low` wake, sharing the watcher's once-until-clear marker, so the supervisor learns of it even when the watcher is not running; it never stops a worker.
+The report lists every treehouse pool under the root, including secondmates' own roots, with owner and size; pools another home owns are report-only and never swept.
+
 Nothing sweeps automatically: files are removed only by an explicit `bin/go-pilot/hygiene sweep --yes`.
 
 ### Sweep settings (config/hygiene and config/hygiene-keep)

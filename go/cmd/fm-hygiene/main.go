@@ -15,6 +15,10 @@
 //	  near<TAB>mount              at or over it, by less than 2 GB
 //	A clear or unavailable mount prints nothing.
 //
+// report and sweep: when a mount is under its threshold they queue one "check:
+// disk low" wake (bin/fm-wake-lib.sh), sharing state/.disk-warned with the
+// watcher so a mount is announced once until it clears. Nothing is stopped.
+//
 // report: read-only inventory of free space, treehouse slot classification,
 //
 //	data folder size per task, and disk alarms when under threshold.
@@ -31,6 +35,11 @@
 //	                  disposable (idle, unleased, clean, merged), and it holds no
 //	                  untracked video. Removal is "treehouse destroy <path>
 //	                  --yes" with no --include-* flag, so treehouse decides.
+//	                  An untracked video moves to <archive>/videos/treehouse
+//	                  first (no archive: the slot stays). Pools a secondmate keeps
+//	                  in its own root (<root>/<id>/.treehouse/<pool>) and slots
+//	                  whose clone lives in a registered secondmate's home are
+//	                  listed by report and never swept.
 //	scratch           worker session folders under /private/tmp/claude-<uid>/s
 //	                  (scratch-root overrides) whose session is no longer live:
 //	                  no process names the folder in its command line or working
@@ -47,7 +56,8 @@
 //	                  age limit, only for runs no-mistakes itself reports as
 //	                  completed, failed, or cancelled.
 //	task data         for a task that is done or gone from the markdown backlog
-//	                  and has no state/<id>.meta: everything except top-level
+//	                  and has no state/<id>.meta, and whose folder no live
+//	                  task's data/<live>/brief.md or launch brief names: everything except top-level
 //	                  .md files is packed into <archive>/data/<id>.tar, read
 //	                  back and verified, then the originals are removed.
 //	build output      build, simbuild*, and DerivedData* folders inside the

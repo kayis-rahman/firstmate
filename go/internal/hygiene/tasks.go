@@ -71,6 +71,28 @@ func LoadTasks(home, data, state, backendEnv string) Tasks {
 	return t
 }
 
+// ReferencedByLive returns the live task whose brief or launch brief names the
+// task's data folder by path, or "". A finished task's folder that a running
+// task still reads from must not be archived.
+func (t Tasks) ReferencedByLive(id string) string {
+	pat := regexp.MustCompile("data/" + regexp.QuoteMeta(id) + "($|[^A-Za-z0-9_-])")
+	metas, _ := filepath.Glob(filepath.Join(t.state, "*.meta"))
+	for _, m := range metas {
+		live := strings.TrimSuffix(filepath.Base(m), ".meta")
+		if live == id {
+			continue
+		}
+		files := []string{filepath.Join(t.data, live, "brief.md"), filepath.Join(t.data, live, "launch-brief.md")}
+		extra, _ := filepath.Glob(filepath.Join(t.state, live+".*brief*"))
+		for _, f := range append(files, extra...) {
+			if data, err := os.ReadFile(f); err == nil && pat.Match(data) {
+				return live
+			}
+		}
+	}
+	return ""
+}
+
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil

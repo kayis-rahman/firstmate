@@ -25,12 +25,16 @@ RUNNER="$tmp/actions-runner-a"
 mkdir -p "$HM/state" "$HM/data" "$HM/config" "$tmp/stubs" "$POOL/1/demo" "$POOL/2/demo" "$POOL/3/demo" \
   "$RUNNER/_work/repo/.gocache" "$RUNNER/_work/repo/.gomodcache/m" "$RUNNER/bin" \
   "$HOME/.no-mistakes/evidence/OLDDONE" "$HOME/.no-mistakes/evidence/OLDLIVE" "$HOME/.no-mistakes/evidence/NEWDONE" \
-  "$HM/data/finished/shots" "$HM/data/queued" "$HM/data/live" \
+  "$HM/data/finished/shots" "$HM/data/queued" "$HM/data/live" "$HM/data/refd" \
+  "$HOME/.treehouse/fm-secondmate/abc/.treehouse/mate-pool/1/mate" "$HOME/.treehouse/stray/leftover" \
   "$AR/data-1/finished/simbuild" "$AR/data-1/queued/build" \
   "$SCR/dead/scratchpad" "$SCR/live/scratchpad" "$SCR/fresh/scratchpad" "$SCR/pinned/scratchpad"
 
 cat > "$HOME/.treehouse/demo-abc/treehouse-state.json" <<JSON
 {"worktrees":[{"name":"1","path":"$POOL/1/demo"},{"name":"2","path":"$POOL/2/demo"},{"name":"3","path":"$POOL/3/demo"}]}
+JSON
+cat > "$HOME/.treehouse/fm-secondmate/abc/.treehouse/mate-pool/treehouse-state.json" <<JSON
+{"worktrees":[{"name":"1","path":"$HOME/.treehouse/fm-secondmate/abc/.treehouse/mate-pool/1/mate","leased":true,"lease_holder":"mate-task"}]}
 JSON
 cat > "$tmp/stubs/treehouse" <<'SH'
 #!/usr/bin/env bash
@@ -82,7 +86,9 @@ chmod +x "$tmp/stubs/"*
 export STUB_LOG="$tmp/treehouse.log" PATH="$tmp/stubs:$PATH"
 
 echo "worktree=$POOL/3/demo" > "$HM/state/live.meta"
-printf '## In flight\n- [ ] live - x\n## Queued\n- [ ] queued - x\n## Done\n- [x] finished - x\n' > "$HM/data/backlog.md"
+printf '## In flight\n- [ ] live - x\n## Queued\n- [ ] queued - x\n## Done\n- [x] finished - x\n- [x] refd - x\n' > "$HM/data/backlog.md"
+echo img > "$HM/data/refd/ref.png"
+echo "Use the reference sheet data/refd/ref.png for the pets." > "$HM/data/live/brief.md"
 echo report > "$HM/data/finished/report.md"
 echo shot > "$HM/data/finished/shots/a.png"
 echo film > "$HM/data/finished/shots/a.mp4"
@@ -107,9 +113,14 @@ snapshot() { find "$HOME" "$HM" "$AR" "$RUNNER" | LC_ALL=C sort; }
 
 hygiene report > "$tmp/report"
 has "$tmp/report" 'disk: /Volumes/Nope unavailable'
-has "$tmp/report" "slot: 1 $POOL/1/demo status=available class=idle/unleased (candidate)"
-has "$tmp/report" "slot: 2 $POOL/2/demo status=leased class=held-live (leased)"
+has "$tmp/report" "slot: 1 $POOL/1/demo status=available owner=this home class=idle/unleased (candidate)"
+has "$tmp/report" "slot: 2 $POOL/2/demo status=leased owner=this home class=held-live (leased)"
 has "$tmp/report" 'evidence: finished size='
+# every pool is listed, including a secondmate's own root and a folder with no state; foreign ones are report-only
+has "$tmp/report" 'pool: demo-abc owner=this home scope=swept slots=3'
+has "$tmp/report" 'pool: fm-secondmate/abc/.treehouse/mate-pool owner=secondmate root abc scope=report-only slots=1'
+has "$tmp/report" "pool: $HOME/.treehouse/stray owner=unknown scope=report-only"
+has "$tmp/report" "status=report-only owner=secondmate root abc lease=mate-task"
 
 before=$(snapshot)
 hygiene sweep > "$tmp/dry"
@@ -126,6 +137,8 @@ has "$tmp/dry" "skip run evidence $HOME/.no-mistakes/evidence/OLDLIVE: run is ru
 ! grep -q NEWDONE "$tmp/dry" || fail "recent run evidence offered"
 has "$tmp/dry" 'would archive evidence finished entries=2 videos=1 size='
 has "$tmp/dry" 'skip evidence queued: task not done'
+has "$tmp/dry" "skip slot fm-secondmate/abc/.treehouse/mate-pool/1 $HOME/.treehouse/fm-secondmate/abc/.treehouse/mate-pool/1/mate: owned by secondmate root abc (report only)"
+has "$tmp/dry" 'skip evidence refd: referenced by the brief of live task live'
 has "$tmp/dry" 'skip evidence live: task record still live'
 has "$tmp/dry" "offer build output $AR/data-1/finished/simbuild size="
 ! grep -q 'queued/build' "$tmp/dry" || fail "build output of a queued task offered"
@@ -165,6 +178,9 @@ tar -tf "$AR/data/finished.tar" | grep -qx shots/a.png || fail "tar lacks the pa
 ! tar -tf "$AR/data/finished.tar" | grep -q 'mp4\|report.md' || fail "tar holds a video or report"
 [ "$(cat "$AR/videos/data/finished/shots/a.mp4")" = film ] || fail "video not moved into the archive"
 [ -f "$HM/data/queued/notes.txt" ] && [ -f "$HM/data/live/notes.txt" ] || fail "unfinished task data touched"
+[ -f "$HM/data/refd/ref.png" ] || fail "a finished task folder named by a live brief was archived"
+[ -d "$HOME/.treehouse/fm-secondmate/abc/.treehouse/mate-pool/1/mate" ] || fail "a secondmate pool slot was removed"
+! grep -q 'fm-secondmate' "$STUB_LOG" || fail "treehouse was asked to destroy a foreign slot"
 [ -f "$AR/data-1/finished/simbuild/o" ] || fail "build output removed without --archive-builds"
 
 rm "$HM/config/hygiene-keep"
@@ -210,6 +226,21 @@ if REAL_TH=$(PATH="$ORIG_PATH" command -v treehouse 2>/dev/null) && [ -n "$REAL_
   hygiene sweep --yes --treehouse-root "$TH/pool" > "$tmp/realyes"
   has "$tmp/realyes" "removed slot "
   [ ! -d "$slot" ] || fail "real treehouse slot not removed"
+  # An ignored video makes a slot treehouse calls disposable; the sweep archives the video, then removes the slot.
+  (
+    cd "$TH/repo" && printf '*.mp4\n' > .gitignore && git add .gitignore &&
+      git -c user.email=t@example.com -c user.name=t commit -q -m ign && git push -q origin main 2>/dev/null &&
+      echo 'echo film > clip.mp4' | TREEHOUSE_ROOT="$TH/pool" "$REAL_TH" get >/dev/null 2>&1
+  ) || fail "could not prepare the video slot"
+  slot=$(find "$TH/pool/.treehouse" -mindepth 3 -maxdepth 3 -type d | head -1)
+  [ -f "$slot/clip.mp4" ] || fail "no ignored video in the slot"
+  hygiene sweep --treehouse-root "$TH/pool" > "$tmp/vdry"
+  has "$tmp/vdry" "would remove slot "
+  has "$tmp/vdry" "1 video(s) move to the archive first"
+  hygiene sweep --yes --treehouse-root "$TH/pool" > "$tmp/vyes"
+  has "$tmp/vyes" "removed slot "
+  [ ! -d "$slot" ] || fail "slot with an ignored video not removed"
+  [ "$(find "$AR/videos/treehouse" -name clip.mp4 | head -1 | xargs cat)" = film ] || fail "ignored video not archived"
 else
   echo "SKIP: treehouse is not installed; real slot classification not exercised"
 fi
@@ -287,4 +318,17 @@ printf '4\nmin-disk-gb 20\n' > "$WH/config/lane-capacity"
 rm -f "$WH/config/disk-thresholds"
 free 24
 [ "$(PATH="$tmp/fakebin:$PATH" FM_HOME="$WH" "$GO_HYGIENE" alarms)" = "$(printf 'low\t/\t/ free 24.0GB, under 25GB')" ] || fail "no FM_ROOT_OVERRIDE: the binary must find its code root"
+# A hygiene run under the threshold queues one disk-low wake through the existing wake queue, once.
+printf 'internal / 15\n' > "$WH/config/disk-thresholds"
+rm -f "$WH/state/.disk-warned" "$WH/state/.wake-queue"
+free 30
+PATH="$tmp/fakebin:$PATH" FM_HOME="$WH" FM_ROOT_OVERRIDE="$ROOT" "$GO_HYGIENE" report > "$tmp/r30" 2>&1 || true
+[ ! -e "$WH/state/.wake-queue" ] || ! grep -q disk-low "$WH/state/.wake-queue" || fail "notified with room to spare"
+free 9
+PATH="$tmp/fakebin:$PATH" FM_HOME="$WH" FM_ROOT_OVERRIDE="$ROOT" "$GO_HYGIENE" report > "$tmp/r9" 2>&1 || true
+grep -q 'disk alarm: notified firstmate' "$tmp/r9" || fail "report did not notify: $(cat "$tmp/r9")"
+[ "$(grep -c $'\tcheck\tdisk-low\t' "$WH/state/.wake-queue")" = 1 ] || fail "no disk-low wake queued"
+grep -q 'check: disk low: / free 9.0GB, under 15GB - hold new heavy work' "$WH/state/.wake-queue" || fail "wake text: $(cat "$WH/state/.wake-queue")"
+PATH="$tmp/fakebin:$PATH" FM_HOME="$WH" FM_ROOT_OVERRIDE="$ROOT" "$GO_HYGIENE" report > "$tmp/r9b" 2>&1 || true
+[ "$(grep -c $'\tcheck\tdisk-low\t' "$WH/state/.wake-queue")" = 1 ] || fail "second run queued a duplicate wake"
 echo PASS

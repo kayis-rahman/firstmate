@@ -209,7 +209,7 @@ func (e *env) alarms() {
 		switch {
 		case !ok:
 		case free < t.GB*gb:
-			fmt.Fprintf(e.out, "low\t%s\t%s free %s, under %dGB\n", t.Mount, t.Mount, human(free), t.GB)
+			fmt.Fprintf(e.out, "low\t%s\t%s\n", t.Mount, lowText(t, free))
 		case free < (t.GB+clearMarginGB)*gb:
 			fmt.Fprintf(e.out, "near\t%s\n", t.Mount)
 		}
@@ -217,6 +217,7 @@ func (e *env) alarms() {
 }
 
 func (e *env) disk() {
+	defer e.notifyLowDisk()
 	for _, t := range e.thresholds {
 		free, ok := freeBytes(t.Mount)
 		if !ok {
@@ -245,18 +246,47 @@ func (e *env) report() {
 	fmt.Fprintln(e.out, "=== fm-hygiene report ===")
 	fmt.Fprintln(e.out, "-- disk --")
 	e.disk()
+	fmt.Fprintln(e.out, "-- treehouse pools --")
+	_, bare := e.poolDirs()
+	for _, p := range e.pools() {
+		scope := "swept"
+		if p.foreign {
+			scope = "report-only"
+		}
+		note := ""
+		if p.unreadable != "" {
+			note = " (" + p.unreadable + ")"
+		}
+		fmt.Fprintf(e.out, "pool: %s owner=%s scope=%s slots=%d size=%s%s\n", p.label, p.owner, scope, len(p.slots), human(diskBytes(p.dir)), note)
+	}
+	for _, d := range bare {
+		fmt.Fprintf(e.out, "pool: %s owner=unknown scope=report-only slots=0 size=%s (no treehouse state)\n", d, human(diskBytes(d)))
+	}
 	fmt.Fprintln(e.out, "-- treehouse slots --")
 	for _, s := range e.slots() {
-		verdict := e.slotVerdict(s)
 		status, class := "available", "idle/unleased (candidate)"
-		switch verdict {
-		case "":
-		case "leased", "in-use":
-			status, class = verdict, "held-live ("+verdict+")"
-		default:
-			status, class = "kept", verdict+" (NEVER TOUCH)"
+		var why string
+		var vids []string
+		if s.foreign {
+			status, class = "report-only", "owned by "+s.owner+" (NEVER TOUCH)"
+		} else {
+			why, vids = e.slotVerdict(s)
+			switch why {
+			case "":
+				if len(vids) > 0 {
+					class += fmt.Sprintf(" [%d video(s) move to the archive first]", len(vids))
+				}
+			case "leased", "in-use":
+				status, class = why, "held-live ("+why+")"
+			default:
+				status, class = "kept", why+" (NEVER TOUCH)"
+			}
 		}
-		fmt.Fprintf(e.out, "slot: %s %s status=%s class=%s\n", s.name, s.path, status, class)
+		lease := ""
+		if s.lease != "" {
+			lease = " lease=" + s.lease
+		}
+		fmt.Fprintf(e.out, "slot: %s %s status=%s owner=%s%s class=%s\n", s.name, s.path, status, s.owner, lease, class)
 	}
 	fmt.Fprintln(e.out, "-- evidence --")
 	for _, id := range entries(e.data) {
@@ -317,31 +347,172 @@ func (e *env) drop(kind, path, videoDir string) {
 
 // ---- treehouse ----
 
-type slot struct{ pool, name, path string }
+// slot is one pool worktree. owner names whose it is and foreign marks a slot
+// this home only reports: a secondmate's own pool, or a clone a registered
+// secondmate home owns. Foreign slots are never removed.
+type slot struct {
+	pool, name, path string
+	owner, lease     string
+	foreign          bool
+}
 
-// slots reads every pool under the treehouse root.
-func (e *env) slots() (out []slot) {
-	base := e.treehouseRoot
-	if exists(filepath.Join(base, ".treehouse")) {
-		base = filepath.Join(base, ".treehouse")
+// pool is one treehouse pool folder with its slots.
+type pool struct {
+	label, dir, owner string
+	foreign           bool
+	slots             []slot
+	unreadable        string
+}
+
+// poolBase is the folder that holds the pools.
+func (e *env) poolBase() string {
+	if exists(filepath.Join(e.treehouseRoot, ".treehouse")) {
+		return filepath.Join(e.treehouseRoot, ".treehouse")
 	}
-	for _, pool := range entries(base) {
-		data, err := os.ReadFile(filepath.Join(base, pool, "treehouse-state.json"))
-		if err != nil {
-			continue
+	return e.treehouseRoot
+}
+
+var mateHome = regexp.MustCompile(`^- ([A-Za-z0-9][A-Za-z0-9._-]*)\b.*\(host: [^;]*; root: [^;]*; home: ([^;)]+);`)
+var mateHomeLocal = regexp.MustCompile(`^- ([A-Za-z0-9][A-Za-z0-9._-]*)\b.*\(home: ([^;)]+);`)
+
+// mateHomes maps each registered secondmate's home folder to its name.
+func (e *env) mateHomes() map[string]string {
+	out := map[string]string{}
+	data, _ := os.ReadFile(filepath.Join(e.data, "secondmates.md"))
+	for _, line := range strings.Split(string(data), "\n") {
+		m := mateHome.FindStringSubmatch(line)
+		if m == nil {
+			m = mateHomeLocal.FindStringSubmatch(line)
 		}
+		if m != nil && !under(e.home, strings.TrimSpace(m[2])) {
+			out[strings.TrimSpace(m[2])] = m[1]
+		}
+	}
+	return out
+}
+
+// repoOwner names the secondmate whose home holds the clone behind a slot, or "".
+func (e *env) repoOwner(path string, mates map[string]string) string {
+	if len(mates) == 0 {
+		return ""
+	}
+	dir, err := run(time.Minute, path, "git", "rev-parse", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	dir = strings.TrimSpace(dir)
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(path, dir)
+	}
+	for home, name := range mates {
+		for _, s := range spellings(dir) {
+			if under(s, home) {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// poolDirs finds every pool under the treehouse root: a folder with a
+// treehouse-state.json, including the ones a secondmate keeps in its own root
+// (<root>/<id>/.treehouse/<pool>). Pools are not descended into.
+func (e *env) poolDirs() (dirs []string, empty []string) {
+	base := e.poolBase()
+	var walk func(dir string, depth int) bool
+	walk = func(dir string, depth int) bool {
+		if exists(filepath.Join(dir, "treehouse-state.json")) {
+			dirs = append(dirs, dir)
+			return true
+		}
+		if depth >= 4 {
+			return false
+		}
+		found := false
+		for _, sub := range entries(dir) {
+			if walk(filepath.Join(dir, sub), depth+1) {
+				found = true
+			}
+		}
+		return found
+	}
+	for _, top := range entries(base) {
+		if !walk(filepath.Join(base, top), 1) {
+			empty = append(empty, filepath.Join(base, top))
+		}
+	}
+	sort.Strings(dirs)
+	return dirs, empty
+}
+
+// pools reads every pool under the treehouse root.
+func (e *env) pools() (out []pool) {
+	base := e.poolBase()
+	mates := e.mateHomes()
+	dirs, _ := e.poolDirs()
+	for _, dir := range dirs {
+		label, _ := filepath.Rel(base, dir)
+		p := pool{label: label, dir: dir, owner: "this home"}
+		nested := strings.Contains(label, string(filepath.Separator))
+		if nested {
+			parts := strings.Split(label, string(filepath.Separator))
+			p.foreign, p.owner = true, "nested root "+parts[0]
+			if parts[0] == "fm-secondmate" && len(parts) > 1 {
+				id := parts[1]
+				if len(id) > 8 {
+					id = id[:8]
+				}
+				p.owner = "secondmate root " + id
+			}
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "treehouse-state.json"))
 		var st struct {
-			Worktrees []struct{ Name, Path string }
+			Worktrees []struct {
+				Name        string
+				Path        string
+				Leased      bool
+				LeaseHolder string `json:"lease_holder"`
+			}
 		}
-		if json.Unmarshal(data, &st) != nil {
-			fmt.Fprintf(e.out, "skip pool %s: unreadable state\n", pool)
+		if err != nil || json.Unmarshal(data, &st) != nil {
+			p.unreadable = "unreadable state"
+			out = append(out, p)
 			continue
 		}
 		for _, w := range st.Worktrees {
-			if filepath.IsAbs(w.Path) && exists(w.Path) {
-				out = append(out, slot{pool, w.Name, w.Path})
+			if !filepath.IsAbs(w.Path) || !exists(w.Path) {
+				continue
+			}
+			s := slot{pool: label, name: w.Name, path: w.Path, owner: p.owner, foreign: p.foreign}
+			if w.Leased {
+				s.lease = w.LeaseHolder
+			}
+			if !s.foreign {
+				if mate := e.repoOwner(w.Path, mates); mate != "" {
+					s.foreign, s.owner = true, "secondmate "+mate
+				}
+			}
+			p.slots = append(p.slots, s)
+		}
+		sort.Slice(p.slots, func(i, j int) bool { return p.slots[i].path < p.slots[j].path })
+		if len(p.slots) > 0 && !p.foreign {
+			allForeign := true
+			for _, s := range p.slots {
+				allForeign = allForeign && s.foreign
+			}
+			if allForeign {
+				p.foreign, p.owner = true, p.slots[0].owner
 			}
 		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// slots lists every slot of every pool.
+func (e *env) slots() (out []slot) {
+	for _, p := range e.pools() {
+		out = append(out, p.slots...)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
 	return out
@@ -389,51 +560,82 @@ func ClassifyPreview(out string) string {
 	return m[0][1]
 }
 
-// slotVerdict returns why a slot must stay, or "" when it can go. The git stash
+// slotVerdict returns why a slot must stay, or "" when it can go, and the
+// untracked videos that must move to the archive before it goes. The git stash
 // is repository-wide, so it says nothing about one slot and is not consulted.
-func (e *env) slotVerdict(s slot) string {
+func (e *env) slotVerdict(s slot) (string, []string) {
 	switch {
 	case e.keep.Blocks(s.path):
-		return "kept by keep list"
+		return "kept by keep list", nil
 	case e.heldByTask(s.path):
-		return "held by live task"
+		return "held by live task", nil
 	case (e.cwd != "" && under(e.cwd, s.path)) || (e.root != "" && under(e.root, s.path)):
-		return "running from it"
+		return "running from it", nil
 	}
 	// Dry run: treehouse decides; nothing is removed without --yes.
 	out, err := run(2*time.Minute, "/", "treehouse", "destroy", s.path)
 	if err != nil {
-		return "unverified"
+		return "unverified", nil
 	}
 	if why := ClassifyPreview(out); why != "" {
-		return why
+		return why, nil
 	}
-	// treehouse ignores ignored files; a video among them would be lost.
+	// treehouse ignores ignored files; a video among them moves to the archive
+	// first, so the slot is no longer stuck for it and no video is lost.
 	found, err := videos(s.path)
 	if err != nil {
-		return "unreadable"
+		return "unreadable", nil
 	}
+	var untracked []string
 	for _, v := range found {
 		rel, _ := filepath.Rel(s.path, v)
 		if _, err := run(time.Minute, s.path, "git", "ls-files", "--error-unmatch", "--", rel); err != nil {
-			return "holds an untracked video"
+			untracked = append(untracked, v)
 		}
 	}
-	return ""
+	return "", untracked
 }
 
 func (e *env) sweepSlots() {
 	for _, s := range e.slots() {
 		label := s.pool + "/" + s.name + " " + s.path
-		if why := e.slotVerdict(s); why != "" {
+		if s.foreign {
+			fmt.Fprintf(e.out, "skip slot %s: owned by %s (report only)\n", label, s.owner)
+			continue
+		}
+		why, vids := e.slotVerdict(s)
+		if why != "" {
 			fmt.Fprintf(e.out, "skip slot %s: %s\n", label, why)
 			continue
 		}
 		size := diskBytes(s.path)
 		if !e.yes {
-			fmt.Fprintf(e.out, "would remove slot %s size=%s [merged]\n", label, human(size))
+			note := ""
+			if len(vids) > 0 {
+				note = fmt.Sprintf(" [%d video(s) move to the archive first]", len(vids))
+			}
+			fmt.Fprintf(e.out, "would remove slot %s size=%s [merged]%s\n", label, human(size), note)
 			e.freed += size
 			continue
+		}
+		if len(vids) > 0 {
+			if err := archiveReady(e.settings.ArchiveDir); err != nil {
+				fmt.Fprintf(e.out, "skip slot %s: holds an untracked video and %v\n", label, err)
+				continue
+			}
+			videoDir := filepath.Join(e.settings.ArchiveDir, "videos", "treehouse", s.pool, s.name)
+			moved := true
+			for _, v := range vids {
+				rel, _ := filepath.Rel(s.path, v)
+				if err := moveFile(v, filepath.Join(videoDir, rel)); err != nil {
+					fmt.Fprintf(e.out, "skip slot %s: could not move video %s: %v\n", label, v, err)
+					moved = false
+					break
+				}
+			}
+			if !moved {
+				continue
+			}
 		}
 		out, err := run(10*time.Minute, "/", "treehouse", "destroy", s.path, "--yes")
 		if err != nil || exists(s.path) {
@@ -624,6 +826,10 @@ func (e *env) sweepData() {
 	for _, id := range entries(e.data) {
 		if why := e.tasks.Unfinished(id); why != "" {
 			fmt.Fprintf(e.out, "skip evidence %s: %s\n", id, why)
+			continue
+		}
+		if live := e.tasks.ReferencedByLive(id); live != "" {
+			fmt.Fprintf(e.out, "skip evidence %s: referenced by the brief of live task %s\n", id, live)
 			continue
 		}
 		dir := filepath.Join(e.data, id)
