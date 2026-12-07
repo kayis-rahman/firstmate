@@ -176,6 +176,12 @@
 #                          background record-hygiene scan found a new set of
 #                          RECORD_HYGIENE findings (fm-record-hygiene-lib.sh);
 #                          an unchanged set does not wake again
+#   check: disk critical: <what was done>
+#                          high priority: with config/disk-thresholds present,
+#                          the internal volume fell under the emergency level
+#                          (bin/go-pilot/hygiene emergency, every cycle); the
+#                          helper has already freed any reserve file and paused
+#                          test processes if configured. One wake per episode
 #   check: disk low: <mounts>
 #                          with config/disk-thresholds present, a mount first
 #                          dropped under its threshold (bin/go-pilot/hygiene
@@ -4708,6 +4714,27 @@ disk_warning_tick() {
   [ -z "$fresh" ] || wake "check: disk low: $fresh"
 }
 
+# The emergency step of the same opt-in: below the ladder's emergency level it
+# frees the reserve file and, when configured, pauses test processes; both happen
+# inside the helper, before anything here needs to write. One wake per episode:
+# state/.disk-critical clears once free space is back at the kept minimum.
+# No here-strings: bash needs a temp file for those, and the disk may be full.
+disk_critical_tick() {
+  local out text
+  out=$(fm_run_timed 30 env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$SCRIPT_DIR/go-pilot/hygiene" emergency --yes 2>/dev/null) || return 0
+  case "$out" in
+    critical$'\t'*)
+      [ ! -e "$STATE/.disk-critical" ] || return 0
+      text="check: disk critical: ${out#*$'\t'}"
+      fm_wake_append check disk-critical "$text" || exit 1
+      : > "$STATE/.disk-critical"
+      wake "$text"
+      ;;
+    clear$'\t'*) rm -f "$STATE/.disk-critical" ;;
+  esac
+}
+
 [ -e "$STATE/.last-heartbeat" ] || touch "$STATE/.last-heartbeat"
 
 # A merged poll may have queued its terminal wake and then lost the process
@@ -4807,6 +4834,12 @@ while :; do
   # Liveness beacon for fm-guard.sh: a fresh mtime here means a watcher is
   # alive. Supervision scripts warn when this goes stale with tasks in flight.
   watcher_beat_touch
+
+  # First, and every cycle: a build can fill the last gigabytes within minutes.
+  # A recorded pause is still resumed after the opt-in file is removed.
+  if [ -e "$CONFIG/disk-thresholds" ] || [ -e "$STATE/.disk-paused" ]; then
+    disk_critical_tick
+  fi
 
   # Snapshot the window->meta index once per cycle (bin/fm-backend.sh) so the
   # many per-window lookups below stop rescanning every meta file each time.

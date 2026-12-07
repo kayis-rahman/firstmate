@@ -36,12 +36,12 @@ func TestDryRunAndThresholds(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	rc := Run(home, false, false, home, &stdout, &stderr)
+	rc := Run(home, 15, false, false, home, &stdout, &stderr)
 	if rc != 0 {
 		t.Fatalf("expected rc=0, got %d (stderr=%s)", rc, stderr.String())
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "free=20%") || !strings.Contains(out, "reserve_target_gib=30") {
+	if !strings.Contains(out, "free=20%") || !strings.Contains(out, "reserve_target_gib=15") {
 		t.Fatalf("unexpected stdout: %s", out)
 	}
 	if !strings.Contains(out, "cache=candidate path="+uvDir) {
@@ -58,7 +58,7 @@ func TestLargeWorkRefusedBelowTenPercent(t *testing.T) {
 
 	home := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	rc := Run(home, false, true, home, &stdout, &stderr)
+	rc := Run(home, 15, false, true, home, &stdout, &stderr)
 	if rc != 3 {
 		t.Fatalf("expected rc=3, got %d", rc)
 	}
@@ -77,7 +77,7 @@ func TestCleanRespectsActiveAndSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	rc := Run(home, true, false, home, &stdout, &stderr)
+	rc := Run(home, 15, true, false, home, &stdout, &stderr)
 	if rc != 0 {
 		t.Fatalf("expected rc=0, got %d", rc)
 	}
@@ -88,7 +88,7 @@ func TestCleanRespectsActiveAndSymlinks(t *testing.T) {
 	binDirInactive := installFakeTools(t, "20000000", "100000000", "0")
 	t.Setenv("PATH", binDirInactive+":"+os.Getenv("PATH"))
 	stdout.Reset()
-	rc = Run(home, true, false, home, &stdout, &stderr)
+	rc = Run(home, 15, true, false, home, &stdout, &stderr)
 	if rc != 0 {
 		t.Fatalf("expected rc=0, got %d", rc)
 	}
@@ -105,7 +105,7 @@ func TestCleanRespectsActiveAndSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout.Reset()
-	rc = Run(home, true, false, home, &stdout, &stderr)
+	rc = Run(home, 15, true, false, home, &stdout, &stderr)
 	if rc != 0 {
 		t.Fatalf("expected rc=0, got %d", rc)
 	}

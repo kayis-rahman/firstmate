@@ -7,6 +7,17 @@
 //	fm-hygiene report [--treehouse-root PATH]
 //	fm-hygiene sweep  [--yes] [--archive-builds] [--prune-remote-branches] [--treehouse-root PATH]
 //	fm-hygiene alarms
+//	fm-hygiene emergency [--yes]
+//
+// emergency: bin/fm-watch.sh's step for a nearly full internal volume (df of /,
+//
+//	cheap; dry run without --yes). It prints one line, "critical", "hold",
+//	"clear", or "unknown", a tab, and what happened. Under the emergency level
+//	it first deletes the reserve file, then, only with "emergency-pause yes",
+//	stops (SIGSTOP) xcodebuild, xctest, and simulator test runner processes
+//	with their descendants, recording them in state/.disk-paused. At the kept
+//	minimum or above it continues (SIGCONT) them. Nothing is killed, and no
+//	file but the reserve is removed.
 //
 // alarms: read-only and cheap (df only), for bin/fm-watch.sh's early warning.
 //
@@ -17,7 +28,7 @@
 //
 // report and sweep: when a mount is under its threshold they queue one "check:
 // disk low" wake (bin/fm-wake-lib.sh), sharing state/.disk-warned with the
-// watcher so a mount is announced once until it clears. Nothing is stopped.
+// watcher so a mount is announced once until it clears. They stop nothing.
 //
 // report: read-only inventory of free space, treehouse slot classification,
 //
@@ -109,10 +120,21 @@
 //	                  verified, then removed locally. An unmounted share keeps
 //	                  everything. Claude's per-project memory is never touched.
 //
+//	ios simulators    iOS devices outside the simulator-keep list are deleted
+//	                  and kept ones erased, with xcrun simctl only, never while
+//	                  any device is booted or an xcodebuild or test runner runs.
+//	                  The CoreSimulator size is shown against simulator-budget-gb.
+//	run copies        no-mistakes worktrees of runs it reports as completed,
+//	                  failed, or cancelled, idle for scratch-idle-minutes and
+//	                  named by no process. Its repo mirrors stay.
+//	emergency         with reserve-gb or reserve-file set, the reserve file is
+//	reserve           recreated once free space is at least its size plus the
+//	                  alarm plus 2 GB.
+//
 // report lists the same cleanup items as candidates; only sweep --yes acts.
 // Videos are never deleted: they are moved under <archive>/videos/, and when
-// that is not possible the item holding them stays. Simulator folders and keep
-// list paths are never touched. An absent or unmounted archive keeps every item
+// that is not possible the item holding them stays. Simulator folders are changed
+// only through simctl as above, and keep list paths are never touched. An absent or unmounted archive keeps every item
 // that needs it.
 //
 // Config under $FM_HOME/config (all optional; docs/configuration.md "Disk
@@ -125,10 +147,12 @@
 //	                  external-volumes: <path> <gb> (compat)
 //	hygiene           runner-work-root, archive-dir, evidence-dir,
 //	                  evidence-max-age-days, scratch-root, scratch-idle-minutes,
-//	                  tmp-root, derived-data-dir, no-mistakes-worktrees-dir
+//	                  tmp-root, derived-data-dir, no-mistakes-worktrees-dir,
+//	                  simulator-keep, simulator-budget-gb, reserve-gb,
+//	                  reserve-file, emergency-pause
 //	hygiene-keep      one path per line that sweep never touches
 //
-// The disk-limit ladder behind the alarm default is owned by
+// The disk-limit ladder behind the alarm default and the emergency level is owned by
 // bin/fm-disk-limits-lib.sh, which this command asks rather than reimplements.
 // It finds that file from FM_ROOT_OVERRIDE, else from its own location.
 package main

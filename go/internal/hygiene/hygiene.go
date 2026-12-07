@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	usage       = "Usage: fm-hygiene report [--treehouse-root PATH] | sweep [--yes] [--archive-builds] [--prune-remote-branches] [--old-slot-days N] [--treehouse-root PATH] | alarms (report also takes --old-slot-days N; default 3, 0 turns old-slot cleanup off)"
+	usage       = "Usage: fm-hygiene report [--treehouse-root PATH] | sweep [--yes] [--archive-builds] [--prune-remote-branches] [--old-slot-days N] [--treehouse-root PATH] | alarms | emergency [--yes] (report also takes --old-slot-days N; default 3, 0 turns old-slot cleanup off)"
 	gb    int64 = 1 << 30
 	// alarms calls a mount "near" while it is within this of its threshold.
 	clearMarginGB = 2
@@ -31,6 +31,8 @@ type env struct {
 	userHome, treehouseRoot   string
 	cwd                       string
 	thresholds                []Threshold
+	ladder                    ladder
+	settingsErr               error // emergency still runs on a broken config/hygiene
 	settings                  Settings
 	keep                      KeepList
 	tasks                     Tasks
@@ -48,7 +50,7 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) i
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
 	}
-	if cmd != "report" && cmd != "sweep" && cmd != "alarms" {
+	if cmd != "report" && cmd != "sweep" && cmd != "alarms" && cmd != "emergency" {
 		fmt.Fprintln(stdout, usage)
 		return 2
 	}
@@ -89,7 +91,7 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) i
 				return 2
 			}
 			e.oldDays = n
-		case cmd == "sweep" && (args[i] == "--yes" || args[i] == "-y"):
+		case (cmd == "sweep" || cmd == "emergency") && (args[i] == "--yes" || args[i] == "-y"):
 			e.yes = true
 		case cmd == "sweep" && args[i] == "--archive-builds":
 			e.builds = true
@@ -100,14 +102,23 @@ func Main(args []string, getenv func(string) string, stdout, stderr io.Writer) i
 			return 2
 		}
 	}
-	alarm, err := alarmGB(root, e.config)
+	var err error
+	e.ladder, err = diskLadder(root, e.config)
 	if err != nil {
 		fmt.Fprintln(stderr, "fm-hygiene:", err)
 		return 2
 	}
-	e.thresholds = ParseThresholds(filepath.Join(e.config, "disk-thresholds"), alarm)
+	e.thresholds = ParseThresholds(filepath.Join(e.config, "disk-thresholds"), e.ladder.alarm)
 	if cmd == "alarms" {
 		e.alarms()
+		return 0
+	}
+	if cmd == "emergency" {
+		e.settings, e.settingsErr = LoadSettings(filepath.Join(e.config, "hygiene"), e.userHome, getenv("NM_HOME"))
+		if e.settingsErr != nil {
+			e.settings = Settings{}
+		}
+		e.emergency()
 		return 0
 	}
 	if e.userHome == "" {
@@ -153,23 +164,39 @@ func codeRoot(getenv func(string) string) string {
 	return filepath.Dir(filepath.Dir(dir))
 }
 
-// alarmGB is the hygiene alarm default in whole GB. bin/fm-disk-limits-lib.sh
-// owns the disk-limit ladder (shared with bin/fm-capacity.sh), so it is asked
-// rather than reimplemented here.
-func alarmGB(root, config string) (int64, error) {
+// ladder is the free-disk limits in whole GB. bin/fm-disk-limits-lib.sh owns
+// them (shared with bin/fm-capacity.sh), so it is asked rather than
+// reimplemented here.
+type ladder struct{ alarm, emergency, kept int64 }
+
+func diskLadder(root, config string) (l ladder, err error) {
 	if root == "" {
-		return 0, errors.New("cannot find bin/fm-disk-limits-lib.sh: set FM_ROOT_OVERRIDE or run bin/go-pilot/hygiene")
+		return l, errors.New("cannot find bin/fm-disk-limits-lib.sh: set FM_ROOT_OVERRIDE or run from bin/go-pilot")
 	}
 	lib := filepath.Join(root, "bin", "fm-disk-limits-lib.sh")
-	out, err := exec.Command("bash", "-c", ". \"$1\" && fm_disk_alarm_gb \"$2\"", "bash", lib, config).Output()
+	out, err := exec.Command("bash", "-c", ". \"$1\" && fm_disk_alarm_gb \"$2\" && echo && fm_disk_emergency_gb && echo && printf %s \"$FM_DISK_KEPT_MIN_GB\"", "bash", lib, config).Output()
 	if err != nil {
-		return 0, fmt.Errorf("cannot derive the disk alarm from %s: %v", lib, err)
+		return l, fmt.Errorf("cannot derive the disk limits from %s: %v", lib, err)
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("%s gave no disk alarm: %q", lib, strings.TrimSpace(string(out)))
+	if n, err := fmt.Sscan(string(out), &l.alarm, &l.emergency, &l.kept); err != nil || n != 3 {
+		return l, fmt.Errorf("%s gave no disk limits: %q", lib, strings.TrimSpace(string(out)))
 	}
-	return n, nil
+	return l, nil
+}
+
+// AlarmGB is the ladder's alarm for another command built into bin/go-pilot.
+func AlarmGB(getenv func(string) string) (int64, error) {
+	root := codeRoot(getenv)
+	config := getenv("FM_CONFIG_OVERRIDE")
+	if config == "" {
+		home := getenv("FM_HOME")
+		if home == "" {
+			home = root
+		}
+		config = filepath.Join(home, "config")
+	}
+	l, err := diskLadder(root, config)
+	return l.alarm, err
 }
 
 func human(b int64) string {
@@ -318,6 +345,8 @@ func (e *env) report() {
 	fmt.Fprintln(e.out, "-- tool caches --")
 	plan.sweepToolCaches()
 	plan.cleanup()
+	fmt.Fprintln(e.out, "-- emergency reserve --")
+	plan.sweepReserve()
 	fmt.Fprintf(e.out, "cleanup candidates free (estimated): %s\n", human(plan.freed))
 }
 
@@ -341,6 +370,9 @@ func (e *env) sweep() {
 	fmt.Fprintln(e.out, "-- archived build output --")
 	e.sweepBuilds()
 	e.cleanup()
+	// Last, so it is judged against the space the sweep just freed.
+	fmt.Fprintln(e.out, "-- emergency reserve --")
+	e.sweepReserve()
 	fmt.Fprintf(e.out, "space freed (dry-run estimated if dry): %s\n", human(e.freed))
 	fmt.Fprintln(e.out, "-- disk --")
 	e.disk()

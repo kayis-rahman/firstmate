@@ -42,6 +42,12 @@ type Settings struct {
 	EvalMaxAge       int // days no-mistakes eval folders are kept
 	HistoryMaxAge    int // days Claude and Codex history stays local
 	AgyHistoryMaxAge int // days Antigravity history stays local
+
+	SimulatorKeep     []string // iOS simulator devices erased instead of deleted
+	SimulatorBudgetGB int      // CoreSimulator size the report compares against
+	ReserveFile       string   // emergency reserve; "" means <state>/disk-reserve
+	ReserveGB         float64  // 0 means no reserve
+	EmergencyPause    bool     // stop test processes under the emergency level
 }
 
 var digits = regexp.MustCompile(`^[0-9]+$`)
@@ -166,7 +172,10 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		EvalMaxAge:       14,
 		HistoryMaxAge:    14,
 		AgyHistoryMaxAge: 7,
+
+		SimulatorBudgetGB: 8,
 	}
+	reserveSet := false
 	days := map[string]*int{
 		"evidence-max-age-days":            &s.EvidenceMaxAge,
 		"scratch-idle-minutes":             &s.ScratchIdleMin,
@@ -175,6 +184,7 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		"no-mistakes-eval-max-age-days":    &s.EvalMaxAge,
 		"history-max-age-days":             &s.HistoryMaxAge,
 		"antigravity-history-max-age-days": &s.AgyHistoryMaxAge,
+		"simulator-budget-gb":              &s.SimulatorBudgetGB,
 	}
 	lines, err := configLines(path)
 	if err != nil {
@@ -191,6 +201,28 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 				return s, fmt.Errorf("%s: invalid line: %s", path, line)
 			}
 			*dst = n
+			continue
+		}
+		bad := fmt.Errorf("%s: invalid line: %s", path, line)
+		switch key {
+		case "simulator-keep":
+			if val == "" {
+				return s, bad
+			}
+			s.SimulatorKeep = append(s.SimulatorKeep, val)
+			continue
+		case "reserve-gb":
+			n, err := strconv.ParseFloat(val, 64)
+			if err != nil || !(n >= 0 && n <= 1000) {
+				return s, bad
+			}
+			s.ReserveGB, reserveSet = n, true
+			continue
+		case "emergency-pause":
+			if val != "yes" && val != "no" {
+				return s, bad
+			}
+			s.EmergencyPause = val == "yes"
 			continue
 		}
 		p := expandHome(val, home)
@@ -220,9 +252,17 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 			s.HistoryDir = p
 		case "project-root":
 			s.ProjectRoot = p
+		case "reserve-file":
+			s.ReserveFile = p
 		default:
 			return s, fmt.Errorf("%s: unknown setting: %s", path, key)
 		}
+	}
+	if s.ReserveFile != "" && !reserveSet {
+		s.ReserveGB = 2
+	}
+	if len(s.SimulatorKeep) == 0 {
+		s.SimulatorKeep = []string{"iPhone 18 Pro", "iPhone 17"}
 	}
 	if len(s.RunnerRoots) == 0 {
 		s.RunnerRoots = []string{"/Volumes/Mac Extd/actions-runner-work"}

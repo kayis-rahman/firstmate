@@ -52,7 +52,11 @@ read -r total_kb free_kb < <(df -Pk "$path" | awk 'NR == 2 { print $2, $4 }')
   exit 2
 }
 free_pct=$((free_kb * 100 / total_kb))
-reserve_kb=$((30 * 1024 * 1024))
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=bin/fm-disk-limits-lib.sh
+. "$script_dir/fm-disk-limits-lib.sh"
+config=${FM_CONFIG_OVERRIDE:-${FM_HOME:-${FM_ROOT_OVERRIDE:-$script_dir/..}}/config}
+reserve_kb=$(($(fm_disk_alarm_gb "$config") * 1024 * 1024))
 [ "$total_kb" -lt "$reserve_kb" ] && reserve_kb=$total_kb
 printf 'filesystem=%s free=%s%% free_gib=%s reserve_target_gib=%s alert_below=15%% refuse_large_work_below=10%%\n' \
   "$path" "$free_pct" "$((free_kb / 1024 / 1024))" "$((reserve_kb / 1024 / 1024))"

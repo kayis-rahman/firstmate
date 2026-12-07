@@ -19,13 +19,21 @@ fi
 exit 1
 SH
 chmod +x "$TMP_ROOT/bin/df" "$TMP_ROOT/bin/lsof"
+export FM_CONFIG_OVERRIDE="$TMP_ROOT/config" # the default disk ladder, not this machine's
 run() { HOME="$TMP_ROOT/home" PATH="$TMP_ROOT/bin:$PATH" "$SCRIPT" "$@"; }
 
 out=$(run --path "$TMP_ROOT/mount point")
-[[ "$out" == *'free=20%'* && "$out" == *'reserve_target_gib=30'* ]] || { echo "threshold calculation failed: $out" >&2; exit 1; }
+[[ "$out" == *'free=20%'* && "$out" == *'reserve_target_gib=15'* ]] || { echo "threshold calculation failed: $out" >&2; exit 1; }
 [[ "$out" == *"cache=candidate path=$TMP_ROOT/home/.cache/uv"* ]] || { echo "known cache not identified: $out" >&2; exit 1; }
 [ -f "$TMP_ROOT/home/.cache/uv/keep" ] || { echo 'dry run removed a cache entry' >&2; exit 1; }
 printf 'ok - threshold calculation and dry-run preservation\n'
+
+mkdir -p "$FM_CONFIG_OVERRIDE"
+printf '4\nmin-disk-gb 20\n' > "$FM_CONFIG_OVERRIDE/lane-capacity"
+out=$(run --path "$TMP_ROOT/mount point")
+[[ "$out" == *'reserve_target_gib=25'* ]] || { echo "reserve target did not follow the disk ladder: $out" >&2; exit 1; }
+rm "$FM_CONFIG_OVERRIDE/lane-capacity"
+printf 'ok - reserve target follows the disk ladder\n'
 
 set +e
 FM_TEST_FREE=9000000 FM_TEST_USED=91000000 HOME="$TMP_ROOT/home" PATH="$TMP_ROOT/bin:$PATH" "$SCRIPT" --path "$TMP_ROOT/mount point" --large-work >/dev/null

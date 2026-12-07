@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/firstmate/firstmate/internal/hygiene"
 	"github.com/firstmate/firstmate/internal/storagepolicy"
 )
 
@@ -46,5 +47,10 @@ func main() {
 		}
 	}
 
-	os.Exit(storagepolicy.Run(path, clean, largeWork, os.Getenv("HOME"), os.Stdout, os.Stderr))
+	reserveGB, err := hygiene.AlarmGB(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(2)
+	}
+	os.Exit(storagepolicy.Run(path, reserveGB, clean, largeWork, os.Getenv("HOME"), os.Stdout, os.Stderr))
 }

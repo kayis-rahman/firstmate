@@ -4258,6 +4258,7 @@ Each state change (`ok`, `five_hour_low`, `weekly_low`, `daily_share_spent`, `un
 
 The free-disk limits form one ladder owned by `bin/fm-disk-limits-lib.sh`, so they cannot drift apart:
 
+- the emergency level, 3 GB (the kept minimum less 2 GB), below which the [emergency step](#disk-emergency-step) acts;
 - the kept minimum, 5 GB, is the free space `bin/fm-capacity.sh` always keeps;
 - the spawn floor is `min-disk-gb` in [`config/lane-capacity`](#lane-capacity-configlane-capacity), 10 GB when unset, below which `bin/fm-capacity.sh` admits no new lane;
 - the hygiene alarm is the spawn floor plus the kept minimum, 15 GB by default, so `bin/go-pilot/hygiene` warns before spawns are refused and moves with the floor.
@@ -4276,7 +4277,7 @@ Defaults when absent: internal `/` at the derived alarm, external `/Volumes/Mac 
 
 While the file exists, the home's watcher also warns the supervisor once when a listed mount drops under its threshold, and again only after the mount has recovered; without the file it never checks.
 `bin/fm-watch.sh`'s header owns that wake and `go/cmd/fm-hygiene/main.go`'s package comment the recovery margin.
-These thresholds only warn.
+These thresholds only warn; the same file also turns on the [emergency step](#disk-emergency-step).
 To hold new spawns, set the floor with `min-disk-gb` and `admit-spawns disk` in [`config/lane-capacity`](#lane-capacity-configlane-capacity); the alarm follows it.
 
 A `report` or `sweep` run that finds a mount under its threshold also queues one `check: disk low` wake, sharing the watcher's once-until-clear marker, so the supervisor learns of it even when the watcher is not running; it never stops a worker.
@@ -4308,7 +4309,14 @@ history-max-age-days 14
 antigravity-history-max-age-days 7
 history-dir /Volumes/piworm/firstmate-history-archive
 project-root ~/Documents/workspace/firstmate/projects
+simulator-keep iPhone 18 Pro
+simulator-keep iPhone 17
+simulator-budget-gb 8
 ```
+
+`simulator-keep` may repeat and names the iOS simulator devices that are erased rather than deleted; any such line replaces the two defaults.
+`simulator-budget-gb` is the `~/Library/Developer/CoreSimulator` size the report compares against.
+The reserve and pause settings are under [Disk emergency step](#disk-emergency-step).
 
 `runner-work-root` may repeat and names GitHub Actions runner work folders whose `.gocache` and `.gomodcache` are removed only while that runner has no `Runner.Worker` process.
 `archive-dir` is the external archive that receives one tar per finished task; an absent or unmounted archive keeps every item that needs it.
@@ -4331,6 +4339,8 @@ The cleanup routines below are listed by `report` as candidates and acted on onl
 - Xcode DerivedData: a project folder goes only when its recorded workspace no longer exists or has no `info.plist`, or its workspace is a no-mistakes run copy whose run no-mistakes reports as completed, failed, or cancelled; nothing goes while an `xcodebuild` process runs or a process names the folder, and a folder changed within `scratch-idle-minutes` stays.
   A workspace on an unmounted `/Volumes` disk keeps its folder.
 - Temp build folders: a folder directly under `tmp-root` that holds Xcode, Gradle, or Cargo build output, or is a `puppeteer_dev_chrome_profile-*` browser profile, goes only when nothing in it changed within `scratch-idle-minutes`, no process command line or working directory names it, the sweep is not running from it, and no volume is mounted on or inside it.
+- iOS simulators: devices outside `simulator-keep` are deleted and kept devices are erased (their apps and data go), only through `xcrun simctl`, and only while no simulator is booted and no `xcodebuild` or test runner runs.
+- no-mistakes run copies: a working copy under `no-mistakes-worktrees-dir` goes only when no-mistakes reports its run as completed, failed, or cancelled, nothing in it changed within `scratch-idle-minutes`, and no process names it; the repo mirrors stay.
 - Mounted images: a disk image mounted under `tmp-root` or `scratch-root` is listed with its mount point, backing image, and size.
   Sweep detaches it with `hdiutil detach` (never forced) only when no process holds files on the volume (`lsof`), the owning scratch session is no longer live, and the image is idle; a busy or live one is report-only.
   The backing image is removed too only when it lies under `tmp-root` or `scratch-root`; an image elsewhere is left in place and named in the output.
@@ -4349,5 +4359,25 @@ The SwiftPM cache (`~/Library/Caches/org.swift.swiftpm`) has no clean command th
 
 Treehouse slots of every pool under the treehouse root go only through `treehouse destroy <path> --yes` without any `--include-*` flag, and only when no task record names the slot.
 Finished-task data folders (done or gone from the backlog, no `state/<id>.meta`) are packed except their top-level `.md` files into one verified tar in the archive.
-Videos are only moved inside the archive, never deleted; simulators are never touched.
+Videos are only moved inside the archive, never deleted; simulator folders are changed only through `simctl` as above.
 Simulator and build output folders already in the archive are offered separately and removed only with `--archive-builds --yes`.
+
+### Disk emergency step
+
+While `config/disk-thresholds` exists, the watcher also runs `bin/go-pilot/hygiene emergency --yes` every cycle.
+Under the emergency level it frees the reserve file, optionally pauses test processes, and wakes the supervisor once with `check: disk critical`; it can wake again only after free space has been back at the kept minimum.
+It runs only while a watcher is running, and nothing is ever killed.
+Both actions are off until `config/hygiene` turns them on:
+
+```
+reserve-gb 2
+reserve-file ~/.firstmate-disk-reserve
+emergency-pause yes
+```
+
+- Reserve: `reserve-gb` sets the size, and `reserve-file` the path (default `<home>/state/disk-reserve`, and 2 GB when only the path is set); keep it on the internal data volume.
+  `sweep --yes` creates it once free space is at least its size plus the alarm plus 2 GB.
+  To free it by hand when the disk is full, delete it: `rm <home>/state/disk-reserve`, or your configured path.
+- Pause: `emergency-pause yes` stops (SIGSTOP) `xcodebuild`, `xctest`, and simulator test runner processes together with their child processes, and continues them once free space reaches the kept minimum.
+  It is opt-in because a run paused for long can hit its own timeouts.
+  To resume by hand, send `kill -CONT` to each pid in the first column of `<home>/state/.disk-paused`.

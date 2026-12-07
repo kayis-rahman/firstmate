@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # fm-disk-limits-lib.sh - the single owner of firstmate's free-disk limits.
-# Source it; it defines no side effects. Three numbers form one ladder:
+# Source it; it defines no side effects. Four numbers form one ladder:
+#   emergency      = kept - 2      3   the watcher's emergency step acts below this (bin/go-pilot/hygiene emergency)
 #   FM_DISK_KEPT_MIN_GB            5   hard minimum always kept free (fm-capacity.sh probe constraint)
 #   spawn floor                   10   min-disk-gb in config/lane-capacity, else the default below
 #   hygiene alarm  = floor + kept 15   bin/go-pilot/hygiene warns before spawns are refused
@@ -8,6 +9,12 @@
 # "Disk limits" owns the contract.
 FM_DISK_KEPT_MIN_GB=5
 FM_DISK_SPAWN_FLOOR_DEFAULT_GB=10
+FM_DISK_EMERGENCY_BELOW_KEPT_GB=2
+
+# fm_disk_emergency_gb: the emergency level, under the kept minimum.
+fm_disk_emergency_gb() {
+  printf '%s' $((FM_DISK_KEPT_MIN_GB - FM_DISK_EMERGENCY_BELOW_KEPT_GB))
+}
 
 # fm_disk_spawn_floor_gb <config-dir>: the configured min-disk-gb, else the default.
 fm_disk_spawn_floor_gb() {

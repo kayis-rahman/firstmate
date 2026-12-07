@@ -11,10 +11,9 @@ import (
 	"strings"
 )
 
-const reserveTargetKB = 30 * 1024 * 1024
-
 // Run executes the storage policy check and optional cache cleanup, returning the exit code.
-func Run(path string, clean, largeWork bool, home string, stdout, stderr io.Writer) int {
+// reserveGB is the practical free-space target, from bin/fm-disk-limits-lib.sh.
+func Run(path string, reserveGB int64, clean, largeWork bool, home string, stdout, stderr io.Writer) int {
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() {
 		fmt.Fprintf(stderr, "error: filesystem path is not a directory: %s\n", path)
@@ -28,7 +27,7 @@ func Run(path string, clean, largeWork bool, home string, stdout, stderr io.Writ
 	}
 
 	freePct := (freeKB * 100) / totalKB
-	reserveKB := int64(reserveTargetKB)
+	reserveKB := reserveGB * 1024 * 1024
 	if totalKB < reserveKB {
 		reserveKB = totalKB
 	}

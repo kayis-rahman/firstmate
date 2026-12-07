@@ -1,6 +1,6 @@
 # Local storage policy
 
-`bin/fm-storage-policy.sh` measures the filesystem, reports the 15% alert and 10% large-work refusal thresholds, and treats 30 GiB free as a practical reserve where the volume is large enough.
+`bin/fm-storage-policy.sh` measures the filesystem, reports the 15% alert and 10% large-work refusal thresholds, and treats the [disk ladder](configuration.md#disk-hygiene-thresholds)'s alarm (15 GiB by default) as a practical reserve where the volume is large enough.
 Run it without options for a dry-run inventory; `--large-work` returns exit status 3 below 10% free, and `--clean` explicitly removes only recognized Go build, uv, and Hugging Face Xet caches that `lsof` confirms are inactive.
 A weekly cleanup can be scheduled by the operator with `0 3 * * 0 /absolute/path/to/firstmate/bin/fm-storage-policy.sh --clean`.
 

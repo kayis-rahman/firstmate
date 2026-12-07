@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Behavior tests for the Go fm-hygiene command (bin/go-pilot/hygiene) on a fake home, treehouse pool, runner,
-# evidence store, and archive. Nothing outside the temporary directory is read
+# evidence store, and archive. xcrun is stubbed too, so no real simulator is read
+# or changed, and ps is stubbed wherever the emergency step may signal. Nothing outside the temporary directory is read
 # or removed: HOME is faked and treehouse, no-mistakes, and ps are stubs.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -59,6 +60,18 @@ cat > "$tmp/stubs/ps" <<SH
 [ ! -e "$tmp/xcodebuild" ] || echo "/usr/bin/xcodebuild -scheme X"
 [ ! -e "$tmp/swiftbuild" ] || echo "/usr/bin/swift-build --package-path /x"
 [ ! -e "$tmp/pupalive" ] || echo "chrome --user-data-dir=$TMPR/puppeteer_dev_chrome_profile-live"
+[ ! -e "$tmp/scratchlive" ] || echo "make -C $HOME/.no-mistakes/worktrees/repo1/WTBUSY"
+SH
+cat > "$tmp/stubs/xcrun" <<SH
+#!/usr/bin/env bash
+if [ "\$*" = "simctl list devices -j" ]; then
+  state=Shutdown; [ ! -e "$tmp/booted" ] || state=Booted
+  d() { printf '{"name":"%s","udid":"%s","state":"%s","dataPathSize":%s}' "\$1" "\$2" "\$3" "\$4"; }
+  printf '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[%s,%s],"com.apple.CoreSimulator.SimRuntime.watchOS-27-0":[%s]}}' \\
+    "\$(d 'iPhone 18 Pro' U-KEEP Shutdown 2048)" "\$(d 'iPad Air' U-EXTRA \$state 4096)" "\$(d 'Apple Watch' U-WATCH Shutdown 1)"
+else
+  echo "\$*" >> "$tmp/simctl.log"
+fi
 SH
 # lsof lists files open on busy-vol only; like the real one it exits 1 with nothing to list.
 cat > "$tmp/stubs/lsof" <<'SH'
@@ -179,7 +192,18 @@ hygiene() { FM_HOME="$HM" FM_ROOT_OVERRIDE="$ROOT" "$GO_HYGIENE" "$@"; }
 has() { grep -qF -- "$2" "$1" || fail "missing '$2' in: $(cat "$1")"; }
 snapshot() { find "$HOME" "$HM" "$AR" "$RUNNER" "$TMPR" "$tmp/extimg" | LC_ALL=C sort; }
 
+# no-mistakes run copies: an ended, idle, unnamed one; a live, a busy, and a recent one
+WTS="$HOME/.no-mistakes/worktrees/repo1"
+mkdir -p "$WTS/WTGONE" "$WTS/WTBUSY" "$WTS/WTNEW"
+for n in WTGONE WTBUSY WTNEW; do echo src > "$WTS/$n/f"; done
+find "$WTS/WTGONE" "$WTS/WTBUSY" "$WTS/WTLIVE" -exec touch -t 202001010000 {} +
+
 hygiene report > "$tmp/report"
+has "$tmp/report" "CoreSimulator $HOME/Library/Developer/CoreSimulator size=0B budget=8GB"
+has "$tmp/report" "would erase simulator iPhone 18 Pro (U-KEEP) size=2.0KB"
+has "$tmp/report" "would delete simulator iPad Air (U-EXTRA) size=4.0KB"
+has "$tmp/report" "would remove run copy $WTS/WTGONE size="
+has "$tmp/report" "reserve: off (set reserve-gb in config/hygiene)"
 has "$tmp/report" 'disk: /Volumes/Nope unavailable'
 has "$tmp/report" "slot: 1 $POOL/1/demo status=available owner=this home class=idle/unleased (candidate)"
 has "$tmp/report" "slot: 2 $POOL/2/demo status=leased owner=this home class=held-live (leased)"
@@ -259,6 +283,28 @@ has "$tmp/dry" "would clean cache brew $TC/brew size="
 [ ! -e "$tmp/tools.log" ] || fail "dry run ran a cache cleaner"
 [ -d "$SCR/dead" ] || fail "dry run removed scratch"
 
+# simulators: kept devices are erased, other iOS devices deleted, other platforms left; a dry run calls nothing
+has "$tmp/dry" "would erase simulator iPhone 18 Pro (U-KEEP)"
+has "$tmp/dry" "would delete simulator iPad Air (U-EXTRA)"
+! grep -q U-WATCH "$tmp/dry" || fail "a non-iOS simulator was offered"
+[ ! -e "$tmp/simctl.log" ] || fail "dry run changed a simulator"
+touch "$tmp/booted"
+hygiene sweep > "$tmp/booted.out"
+has "$tmp/booted.out" "skip simulators: iPad Air is booted"
+! grep -q 'would delete simulator\|would erase simulator' "$tmp/booted.out" || fail "simulators offered while one is booted"
+rm "$tmp/booted"
+cp "$HM/config/hygiene" "$tmp/hygiene.conf"
+printf 'simulator-keep iPad Air\n' >> "$HM/config/hygiene"
+hygiene sweep > "$tmp/keeplist"
+has "$tmp/keeplist" "would erase simulator iPad Air"
+has "$tmp/keeplist" "would delete simulator iPhone 18 Pro"
+cp "$tmp/hygiene.conf" "$HM/config/hygiene"
+# run copies: only an ended, idle one no process names
+has "$tmp/dry" "would remove run copy $WTS/WTGONE size="
+has "$tmp/dry" "skip run copy $WTS/WTLIVE: run is running"
+has "$tmp/dry" "skip run copy $WTS/WTBUSY: live session (a process uses it)"
+has "$tmp/dry" "skip run copy $WTS/WTNEW: changed within 120 min"
+
 touch "$tmp/worker"
 hygiene sweep > "$tmp/busy"
 has "$tmp/busy" "skip cache $RUNNER/_work/repo/.gocache: its runner has a job running"
@@ -268,6 +314,7 @@ rm "$tmp/worker"
 touch "$tmp/xcodebuild"
 hygiene sweep > "$tmp/xcb"
 has "$tmp/xcb" "skip derived data $DD: xcodebuild is running"
+has "$tmp/xcb" "skip simulators: xcodebuild or a test runner is running"
 has "$tmp/xcb" "skip cache swiftpm $HOME/Library/Caches/org.swift.swiftpm: a swift or xcode build is running"
 ! grep -q 'would remove derived data' "$tmp/xcb" || fail "DerivedData offered while xcodebuild runs"
 rm "$tmp/xcodebuild"
@@ -285,6 +332,11 @@ has "$tmp/kept" "skip cache $RUNNER/_work/repo/.gocache: kept by keep list"
 [ -d "$POOL/1/demo" ] && [ -f "$RUNNER/_work/repo/.gocache/obj" ] || fail "kept path removed"
 has "$tmp/kept" "skip scratch $SCR/pinned: kept by keep list"
 has "$tmp/kept" "removed scratch $SCR/dead size="
+has "$tmp/simctl.log" "simctl delete U-EXTRA"
+has "$tmp/simctl.log" "simctl erase U-KEEP"
+! grep -q U-WATCH "$tmp/simctl.log" || fail "a non-iOS simulator was changed"
+[ ! -e "$WTS/WTGONE" ] || fail "ended run copy not removed"
+[ -d "$WTS/WTLIVE" ] && [ -d "$WTS/WTBUSY" ] && [ -d "$WTS/WTNEW" ] || fail "live, busy, or recent run copy removed"
 [ ! -e "$SCR/dead" ] || fail "dead scratch not removed"
 [ -d "$SCR/live" ] && [ -d "$SCR/fresh" ] && [ -d "$SCR/pinned" ] || fail "live, recent, or kept scratch removed"
 has "$tmp/kept" "cleaned cache npm $TC/npm/_cacache size="
@@ -435,7 +487,8 @@ watch_once() {
     FM_POLL=1 FM_HEARTBEAT=999999 FM_CHECK_INTERVAL=999999 \
     fm_run_timed 8 "$ROOT/bin/fm-watch.sh" > "$tmp/watch.out" 2> "$tmp/watch.err" || status=$?
   { [ "$status" -eq 0 ] || [ "$status" -eq 124 ]; } || fail "watcher exit=$status: $(cat "$tmp/watch.err")"
-  [ -e "$WH/state/.disk-checked" ] || [ ! -e "$WH/config/disk-thresholds" ] || fail "watcher never checked the disk"
+  # A disk-critical wake ends the cycle before the early warning runs.
+  [ -e "$WH/state/.disk-checked" ] || [ ! -e "$WH/config/disk-thresholds" ] || grep -q 'check: disk critical' "$tmp/watch.out" || fail "watcher never checked the disk"
   grep -c $'\tcheck\tdisk-low\t' "$WH/state/.wake-queue" 2>/dev/null || true
 }
 count() { local n; n=$(watch_once "$1"); printf '%s' "${n:-0}"; }
@@ -468,4 +521,73 @@ grep -q 'disk alarm: notified firstmate' "$tmp/r9" || fail "report did not notif
 grep -q 'check: disk low: / free 9.0GB, under 15GB - hold new heavy work' "$WH/state/.wake-queue" || fail "wake text: $(cat "$WH/state/.wake-queue")"
 PATH="$tmp/fakebin:$PATH" FM_HOME="$WH" FM_ROOT_OVERRIDE="$ROOT" "$GO_HYGIENE" report > "$tmp/r9b" 2>&1 || true
 [ "$(grep -c $'\tcheck\tdisk-low\t' "$WH/state/.wake-queue")" = 1 ] || fail "second run queued a duplicate wake"
+
+# Emergency step, against the same fake df. From here on ps is always the stub
+# below, so the only processes that can be signalled are the dummies it lists.
+rm -f "$WH/state/.disk-warned" "$WH/state/.wake-queue" "$WH/config/lane-capacity"
+sleep 120 & build=$!
+sleep 120 & child=$!
+sleep 120 & other=$!
+trap 'kill -KILL $build $child $other 2>/dev/null; wait 2>/dev/null; chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
+cat > "$tmp/fakebin/ps" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *lstart=,comm=*)
+    echo "$build 1 S Mon Dec  7 10:00:00 2026 /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild"
+    echo "$child $build S Mon Dec  7 10:00:01 2026 /x/SWBBuildService"
+    echo "$other 1 S Mon Dec  7 10:00:02 2026 /bin/zsh"
+    ;;
+  *) exec /bin/ps "\$@" ;;
+esac
+SH
+chmod +x "$tmp/fakebin/ps"
+state_of() { /bin/ps -o stat= -p "$1" | cut -c1; }
+stopped() { [ "$(state_of "$1")" = T ]; }
+estep() { PATH="$tmp/fakebin:$tmp/stubs:$PATH" FM_HOME="$WH" FM_ROOT_OVERRIDE="$ROOT" "$GO_HYGIENE" "$@"; }
+printf 'reserve-gb 0.001\nemergency-pause yes\nscratch-root %s\ntmp-root %s\narchive-dir %s\n' "$tmp/none" "$tmp/none" "$AR" > "$WH/config/hygiene"
+
+# the reserve is created only comfortably above the alarm, and only by --yes
+RES="$WH/state/disk-reserve"
+free 16
+estep sweep --yes > "$tmp/res"
+has "$tmp/res" "skip reserve $RES: free 16.0GB, recreated at 17.0GB or more"
+[ ! -e "$RES" ] || fail "reserve created near the alarm"
+free 40
+estep sweep > "$tmp/res"
+has "$tmp/res" "would create reserve $RES size=1.0MB"
+[ ! -e "$RES" ] || fail "dry run created the reserve"
+estep sweep --yes > "$tmp/res"
+has "$tmp/res" "created reserve $RES size=1.0MB"
+[ "$(wc -c < "$RES" | tr -d ' ')" = 1073741 ] || fail "reserve size: $(wc -c < "$RES")"
+
+free 2
+out=$(estep emergency)
+case "$out" in critical*"under the 3GB emergency level; would free the reserve $RES; would pause 2 test processes") ;; *) fail "emergency dry run: $out" ;; esac
+{ [ -e "$RES" ] && ! stopped "$build"; } || fail "emergency dry run acted"
+
+critical() { grep -c $'\tcheck\tdisk-critical\t' "$WH/state/.wake-queue" 2>/dev/null || true; }
+watch_once 2 >/dev/null
+[ "$(critical)" = 1 ] || fail "no disk-critical wake: $(cat "$tmp/watch.out")"
+grep -q 'check: disk critical: / free 2.0GB, under the 3GB emergency level; freed the 1.0MB reserve; paused 2 test processes' "$WH/state/.wake-queue" || fail "wake text: $(cat "$WH/state/.wake-queue")"
+[ ! -e "$RES" ] || fail "reserve not freed"
+{ stopped "$build" && stopped "$child"; } || fail "test processes not paused"
+! stopped "$other" || fail "an unrelated process was paused"
+watch_once 4 >/dev/null
+[ "$(critical)" = 1 ] || fail "disk-critical woke twice in one episode"
+stopped "$build" || fail "resumed under the kept minimum"
+# the resume still happens after the watcher opt-in is removed
+mv "$WH/config/disk-thresholds" "$tmp/thresholds"
+free 5
+rm -f "$WH/state/.disk-checked"
+PATH="$tmp/fakebin:$PATH" FM_HOME="$WH" FM_ROOT_OVERRIDE="$ROOT" FM_LIVE=0 FM_POLL=1 FM_HEARTBEAT=999999 FM_CHECK_INTERVAL=999999 \
+  fm_run_timed 8 "$ROOT/bin/fm-watch.sh" > "$tmp/watch.out" 2> "$tmp/watch.err" || true
+{ ! stopped "$build" && ! stopped "$child"; } || fail "not resumed at the kept minimum"
+[ ! -e "$WH/state/.disk-paused" ] && [ ! -e "$WH/state/.disk-critical" ] || fail "emergency markers left behind"
+mv "$tmp/thresholds" "$WH/config/disk-thresholds"
+# without emergency-pause a new episode wakes again and pauses nothing
+printf 'reserve-gb 0\n' > "$WH/config/hygiene"
+watch_once 2 >/dev/null
+[ "$(critical)" = 2 ] || fail "no wake on a new episode"
+grep -q 'nothing paused (emergency-pause is off)' "$WH/state/.wake-queue" || fail "pause-off wake text"
+! stopped "$build" || fail "paused without opting in"
 echo PASS
