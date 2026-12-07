@@ -4238,6 +4238,22 @@ Absent means `off`, and any other value behaves as `off` with one notice.
 - A `routine` verdict at confidence 0.95 or higher is durably recorded in `state/jev-suppressed.jsonl` before suppressing the wake and is shown in the next `bin/fm-wake-drain.sh` run; any fallback (slow, down, bad key, no credit, odd reply) wakes as today, and 3 consecutive API failures pause Jev calls for 30 minutes before retrying.
 - If the full check or stuck-worker alarm surfaces a captain-relevant event for a task covered by a suppressed row, `config/jev-monitoring` is durably switched to `off` and firstmate is woken.
 
+## Jev quota guard (config/jev-quota-guard)
+
+Jev runs on the Command Code subscription, so `go/cmd/fm-jev-quota-guard` (built into `bin/go-pilot/jev-quota-guard` by `bin/fm-go-pilot-build.sh`) gates every Jev call: `bin/fm-decision-api.sh --mode jev`, which the monitoring paths use, and the TypeSafe path of `bin/fm-dispatch-resolve.sh`.
+It reads the Command Code `five_hour` and `weekly` windows from `quota-axi` (cached in `state/jev-quota-cache.json`) and refuses a call when either window has less than the floor left, or when today's share of the weekly allowance is spent.
+Today's share is the weekly percent remaining at the start of the local day divided by the days left in the weekly window (7 when `quota-axi` omits the reset time); a weekly reset starts a fresh baseline.
+A refusal behaves exactly like Jev being unavailable (`bin/fm-decision-api.sh` exits 1, the resolver reports `error`), so no wake or dispatch blocks.
+Unknown quota (`quota-axi` missing or failing) or a missing guard binary keeps today's behavior and warns on stderr once per state change.
+
+The optional local, gitignored `config/jev-quota-guard` holds `key=value` lines; every key is optional and a bad value keeps its default:
+
+- `floor_percent=20`: refuse when the 5-hour or weekly window has less than this percent left.
+- `daily_share=auto`: `auto` spreads the weekly allowance evenly over the days left; a number is a fixed budget of weekly percentage points per day.
+- `cache_seconds=120`: how long one quota reading is reused across calls.
+
+Each state change (`ok`, `five_hour_low`, `weekly_low`, `daily_share_spent`, `unknown`) writes one line to `state/jev-quota-guard.log` (bounded) and updates `state/jev-quota-guard.json`; `bin/fm-jev-report.sh` shows the current state and the last changes.
+
 ## Disk hygiene thresholds
 
 The free-disk limits form one ladder owned by `bin/fm-disk-limits-lib.sh`, so they cannot drift apart:

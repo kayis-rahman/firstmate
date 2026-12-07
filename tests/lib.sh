@@ -48,6 +48,11 @@ umask 022
 # strips this to verify real refusal.
 export FM_GATE_REFUSE_BYPASS=1
 
+# Keep Jev tests hermetic: the Command Code quota guard would otherwise run a
+# locally built bin/go-pilot/jev-quota-guard against the live quota. Only
+# tests/fm-jev-quota-guard.test.sh points this at the real guard.
+export FM_JEV_QUOTA_GUARD_BIN=${FM_JEV_QUOTA_GUARD_BIN:-/usr/bin/true}
+
 # Arms the test-only seams bin/ scripts expose (e.g. fm-afk-launch.sh's
 # FM_TEST_HARNESS harness pin). Normal primary launches do not arm it, so a
 # leaked harness pin alone stays inert outside a suite.

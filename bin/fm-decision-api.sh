@@ -16,7 +16,9 @@
 # through fd 3, never argv, logs, or child environments.
 #
 # Any API failure (timeout, connection refused, bad key, no credit, malformed
-# response) prints nothing and exits 1. A local dispatch-never-send block in
+# response) prints nothing and exits 1, and so does a refusal by the Command
+# Code quota guard (a window under its floor or today's share spent; see
+# fm_jev_quota_gate in bin/fm-typesafe-lib.sh and config/jev-quota-guard). A local dispatch-never-send block in
 # jev mode prints nothing and exits 2 (policy skip, not an API failure).
 #
 # Configuration (environment or $FM_HOME/.env):
@@ -156,6 +158,8 @@ if [ "$MODE" = jev ]; then
         }
       }') || exit 1
   fm_typesafe_never_send_check "$_CONFIG/dispatch-never-send" "$ENDPOINT" "$REQUEST" || exit 2
+  # Command Code quota guard: a refusal is the same silent exit 1 as an outage.
+  fm_jev_quota_gate "$_HOME" "$_CONFIG" || exit 1
 else
   REQUEST=$(jq -n \
     --arg model "$MODEL" \

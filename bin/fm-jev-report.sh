@@ -3,6 +3,8 @@
 #
 # Prints counts of watched notices by Jev label and local verdict, plus any
 # line Jev labeled routine that firstmate's own rules surfaced (needs-firstmate).
+# Also prints the Command Code quota guard's current state and its last state
+# changes from state/jev-quota-guard.json and state/jev-quota-guard.log.
 #
 # Usage:
 #   fm-jev-report.sh [--json]
@@ -31,19 +33,34 @@ STATE=$(_fm_jev_state_dir)
 LOG="$STATE/jev-watch.jsonl"
 MODE=$(fm_jev_mode)
 
+# Quota guard (go/cmd/fm-jev-quota-guard): current state plus the last 5 changes.
+GUARD='null'
+if [ -s "$STATE/jev-quota-guard.json" ]; then
+  GUARD=$(jq -c --slurpfile log <(tail -n 5 "$STATE/jev-quota-guard.log" 2>/dev/null) \
+    '{state, detail, ts, changes: $log}' "$STATE/jev-quota-guard.json" 2>/dev/null) || GUARD='null'
+fi
+guard_text() {
+  [ "$GUARD" != null ] || { printf 'quota guard: no state recorded yet\n'; return 0; }
+  printf '%s\n' "$GUARD" | jq -r '
+    "quota guard: \(.state) (\(.detail))",
+    (.changes[] | "  \(.ts | todate) \(.from // "start") -> \(.to): \(.detail)")'
+}
+
 if [ ! -s "$LOG" ]; then
   if [ "$AS_JSON" -eq 1 ]; then
-    jq -cn --arg mode "$MODE" '{mode: $mode, total: 0, jev_counts: {}, local_counts: {}, missed_candidates: []}'
+    jq -cn --arg mode "$MODE" --argjson guard "$GUARD" '{mode: $mode, total: 0, jev_counts: {}, local_counts: {}, missed_candidates: [], quota_guard: $guard}'
   else
     printf 'jev-monitoring mode: %s\n' "$MODE"
     printf 'watch log: %s (empty or absent)\n' "$LOG"
+    guard_text
   fi
   exit 0
 fi
 
-SUMMARY=$(jq -s --arg mode "$MODE" '
+SUMMARY=$(jq -s --arg mode "$MODE" --argjson guard "$GUARD" '
   {
     mode: $mode,
+    quota_guard: $guard,
     total: length,
     jev_counts: (group_by(.jev_label) | map({key: .[0].jev_label, value: length}) | from_entries),
     local_counts: (group_by(.local_verdict) | map({key: .[0].local_verdict, value: length}) | from_entries),
@@ -64,4 +81,5 @@ else
     "jev routine but surfaced by firstmate (\(.missed_candidates | length)):",
     (.missed_candidates[] | "  - [\(.task)] (conf=\(.confidence), lat=\(.latency_ms)ms) \(.status_line)")
   '
+  guard_text
 fi

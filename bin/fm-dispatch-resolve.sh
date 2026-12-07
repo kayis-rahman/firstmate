@@ -530,6 +530,9 @@ command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
     BODY=$REQUEST
   fi
   never_send_check
+  if [ "$DISPATCH_PROVIDER" = typesafe ]; then
+    fm_jev_quota_gate "$FM_HOME" "$CONFIG" || emit_error "jev quota guard: Command Code quota under its floor or today's share spent"
+  fi
   T0=$(fm_timing_now_ms)
   if [ -n "$KEY_PRIVATE" ]; then
     HTTP=$(printf '%s' "$BODY" | curl --globoff -sS --max-time "$TIMEOUT" -o "$RESP_FILE" -w '%{http_code}' \

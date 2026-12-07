@@ -11,7 +11,7 @@
 set -u
 # Each case supplies its own provider settings and credentials. Inherited keys
 # would override .env fixtures and invalidate absent-key and Keychain cases.
-unset TYPESAFE_BASE TYPESAFE_API_KEY OPENROUTER_API_KEY OPENAI_API_KEY \
+unset TYPESAFE_BASE TYPESAFE_PATH TYPESAFE_API_KEY OPENROUTER_API_KEY OPENAI_API_KEY \
   FM_DISPATCH_API_KEY FM_DISPATCH_PROVIDER FM_DISPATCH_MODEL FM_DISPATCH_BASE_URL
 
 # shellcheck source=tests/lib.sh
@@ -567,6 +567,11 @@ printf '%s\n' 'TYPESAFE_PATH=/dotenv/decide' > "$HOME_DIR/.env"
 reset_log
 TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
 assert_equals 'https://api.typesafe.ai/dotenv/decide' "$(grep -E '^https?://' "$LOG/argv")" ".env supplies the TypeSafe path"
+reset_log
+FM_JEV_QUOTA_GUARD_BIN=/usr/bin/false TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_contains "$out" '  status: error' "a quota guard refusal resolves like an unavailable Jev"
+assert_contains "$out" 'jev quota guard' "a quota guard refusal names itself"
+[ ! -s "$LOG/argv" ] || fail "a quota guard refusal still reached curl"
 reset_log
 FM_DISPATCH_PROVIDER=typesafe TYPESAFE_PATH=/env/decide TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
 assert_equals 'https://api.typesafe.ai/env/decide' "$(grep -E '^https?://' "$LOG/argv")" "environment path wins over .env"

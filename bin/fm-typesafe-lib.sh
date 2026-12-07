@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+_FM_TYPESAFE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Shared TypeSafe URL/path validation, credential-source reading, and
 # dispatch-never-send checking for bin/fm-dispatch-resolve.sh and
 # bin/fm-decision-api.sh.
@@ -153,4 +154,22 @@ fm_typesafe_never_send_check() {
     esac
   done <<<"$list"
   return 0
+}
+
+# fm_jev_quota_gate <home> <config-dir>
+# Returns 1 when the Command Code quota guard (go/cmd/fm-jev-quota-guard, built
+# into bin/go-pilot/jev-quota-guard) refuses a Jev call: a 5-hour or weekly
+# window under the floor, or today's share spent. Callers treat 1 exactly like
+# Jev being unavailable. Returns 0 to proceed, including when the guard binary
+# is missing (one warning per process) or the quota is unknown, so today's
+# behavior is unchanged. FM_JEV_QUOTA_GUARD_BIN overrides the binary for tests.
+fm_jev_quota_gate() {
+  local home=${1:-} cfg=${2:-} bin
+  bin=${FM_JEV_QUOTA_GUARD_BIN:-${_FM_TYPESAFE_LIB_DIR}/go-pilot/jev-quota-guard}
+  if [ ! -x "$bin" ]; then
+    echo "jev-quota-guard: binary missing, run bin/fm-go-pilot-build.sh; Jev calls are unguarded" >&2
+    return 0
+  fi
+  FM_HOME=$home FM_CONFIG_OVERRIDE=$cfg "$bin" check
+  [ $? -ne 1 ]
 }
