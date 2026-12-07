@@ -644,6 +644,25 @@ test_kill_never_retires_a_foreign_session() {
   pass "fm_backend_kill rex: never kills a session this home does not own, even when it is empty"
 }
 
+test_kill_prunes_records_of_vanished_sessions() {
+  local dir out sid bid2 gone kept
+  dir=$(new_case kill-prune)
+  out=$(rex_env "$dir" 'fm_backend_rex_create_task fm-alpha /tmp'); read -r sid _ _ <<<"$out"
+  out=$(rex_env "$dir" 'fm_backend_rex_create_task fm-beta /tmp'); read -r _ _ bid2 <<<"$out"
+  gone="$dir/home/state/.rex-session-owned-00000000-0000-7000-8000-00000000dead"
+  kept="$dir/home/state/.rex-session-owned-${sid#session:}"
+  : >"$gone"
+  : >"$kept"
+  touch "$dir/fake/ls-fail"
+  rex_env "$dir" "fm_backend_kill rex '${sid#session:}:${bid2#block:}'" || fail "kill must succeed"
+  [ -f "$gone" ] || fail "an unreadable session inventory must keep every record"
+  rm -f "$dir/fake/ls-fail"
+  rex_env "$dir" "fm_backend_kill rex '${sid#session:}:${bid2#block:}'" || fail "kill must succeed"
+  [ ! -e "$gone" ] || fail "the record of a vanished session must be pruned"
+  [ -f "$kept" ] || fail "the record of a live session must be kept"
+  pass "fm_backend_kill rex: prunes records only for sessions the server no longer lists"
+}
+
 test_kill_refuses_without_proof() {
   local dir out sid bid
   dir=$(new_case kill-noop)
@@ -1045,6 +1064,7 @@ test_current_path_follows_foreground
 test_send_literal_and_keys
 test_kill_closes_and_retires_per_home_session
 test_kill_never_retires_a_foreign_session
+test_kill_prunes_records_of_vanished_sessions
 test_kill_refuses_without_proof
 test_teardown_retires_the_secondmate_session
 test_absence_recheck
