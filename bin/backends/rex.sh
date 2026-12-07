@@ -1132,8 +1132,26 @@ fm_backend_rex_kill() {  # <target> [unused] [expected-label]
       return 1
       ;;
   esac
+  fm_backend_rex_prune_owned
   fm_backend_rex_retire_session "$sid"
   return 0
+}
+
+# fm_backend_rex_prune_owned: drop this home's created-session records whose
+# session the server no longer lists. An unreadable inventory keeps them all.
+# Runs under the session lock so a session being created is never judged gone.
+fm_backend_rex_prune_owned() {
+  local list record
+  fm_backend_rex_session_lock || return 0
+  if list=$(fm_backend_rex_read ls --json 2>/dev/null) \
+    && printf '%s' "$list" | jq -e '.sessions | type == "array"' >/dev/null 2>&1; then
+    for record in "${STATE:-$FM_HOME/state}"/.rex-session-owned-*; do
+      [ -f "$record" ] || continue
+      printf '%s' "$list" | jq -e --arg id "session:${record##*.rex-session-owned-}" \
+        'any(.sessions[]; .session_id == $id)' >/dev/null 2>&1 || rm -f "$record"
+    done
+  fi
+  fm_backend_rex_session_unlock
 }
 
 # fm_backend_rex_retire_session: kill a per-home session once it holds no

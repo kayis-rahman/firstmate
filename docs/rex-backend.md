@@ -114,6 +114,8 @@ Cleanup closes only the task's block, which closes its tab, and then proves it g
 An already-gone block counts as closed.
 A per-home session left with no block, detached blocks included, is then killed, but only the exact recorded session that this home created or that still carries this home's label, never the launcher session, and never when its view or block list cannot be read.
 Programs in a pane may rename their session (Rex's agent session hook asks for it), so each created session is recorded as `state/.rex-session-owned-<uuid>`; a renamed session without that record is preserved.
+Closing a task also removes the records of sessions the server no longer lists.
+Ship and scout agents share a session with the captain or other tasks, so [`bin/fm-spawn.sh`](../bin/fm-spawn.sh) starts them without `REX_BLOCK` and `REX_SESSION`; the hook then prints nothing.
 A Firstmate running inside Rex that cannot resolve its launcher session skips that retirement and prints the same refusal as a launch.
 An omitted `windows` field is treated as an empty session for both retirement and adoption, so a crewless secondmate can relaunch into its emptied session.
 When main retires a local secondmate, it checks and retires that secondmate's session using the secondmate home's identity; sessions that still hold a block are preserved.
@@ -199,7 +201,7 @@ These asks to Superlogical are deliberately unfiled, pending a later decision; e
 - **Cursor position as a JSON field**: the adapter would stop parsing the cursor out of the trailing escape sequence of the `format` read.
 - **Dropping `working` and `blocked` program-status records when their owner exits**: native busy state could be trusted without cross-checking every record against the live process view.
 - **A documented compatibility floor and machine-readable version output with the API revision**: the version gate would stop parsing `rex version` text.
-- **A per-session or per-block opt-out for the agent hook's automatic session rename**: a harness running in a task tab could not rename the session that holds the captain's or other tasks' tabs.
+- **A per-session or per-block opt-out for the agent hook's automatic session rename**: a secondmate, polytoken, or raw-command agent, which keeps its pane id, could not rename the session that holds its tab.
 - **A configurable default size for unviewed blocks**: spawn would no longer need to resize every new 80x24 task block to 200x50.
 - **`rex` on `PATH` inside blocks even when shell startup files reset it**: the adapter could drop its `REX_BIN_DIR` and server-bundle fallbacks.
 
