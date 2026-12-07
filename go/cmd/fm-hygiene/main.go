@@ -92,13 +92,10 @@
 //	                  or closed. Never the default branch or one a worktree has
 //	                  checked out. Remote branches only with
 //	                  --prune-remote-branches, when their PR is merged or closed.
-//	xcode derived     project folders in derived-data-dir (default
-//	data              ~/Library/Developer/Xcode/DerivedData) whose recorded
-//	                  workspace is gone, has no info.plist, or is a no-mistakes
-//	                  run copy (no-mistakes-worktrees-dir) whose run
-//	                  no-mistakes reports completed, failed, or cancelled.
-//	                  Never while xcodebuild runs, a process names the folder,
-//	                  or it changed within scratch-idle-minutes.
+//	xcode derived     everything inside derived-data-dir (default
+//	data              ~/Library/Developer/Xcode/DerivedData, which must be named
+//	                  DerivedData). Never while a simulator is booted, xcodebuild
+//	                  or a test runner runs, or a process names a path inside it.
 //	temp build        folders directly under tmp-root (default /private/tmp)
 //	folders           holding Xcode, Gradle, or Cargo build output, and
 //	                  puppeteer_dev_chrome_profile-* profiles, when idle for

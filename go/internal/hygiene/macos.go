@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// ---- macOS gaps: Xcode DerivedData, build folders in the temp folder, mounted images ----
+// ---- macOS gaps: build folders in the temp folder, Xcode DerivedData, mounted images ----
 
 // tmpRoot is the shared temp folder: the configured root, else /private/tmp on
 // macOS and /tmp elsewhere.
@@ -34,127 +34,63 @@ func resolved(p string) string {
 }
 
 var (
-	// Xcode names a DerivedData project folder <Name>-<28 lowercase letters>.
-	derivedProject = regexp.MustCompile("^.+-[a-z]{28}$")
-	workspaceKey   = regexp.MustCompile("<key>WorkspacePath</key>\\s*<string>([^<]*)</string>")
-	xcodebuildProc = regexp.MustCompile("(^|[\\s/])xcodebuild(\\s|$)")
-	swiftProc      = regexp.MustCompile("(^|[\\s/])(xcodebuild|swift|swift-build|swift-package|swift-test|swift-run)(\\s|$)")
-	mountLine      = regexp.MustCompile("^\\S+ on (.+?) (?:\\(|type )")
+	swiftProc = regexp.MustCompile("(^|[\\s/])(xcodebuild|swift|swift-build|swift-package|swift-test|swift-run)(\\s|$)")
+	mountLine = regexp.MustCompile("^\\S+ on (.+?) (?:\\(|type )")
 )
 
-// WorkspacePath reads the workspace an Xcode DerivedData info.plist records, or
-// "" when it records none.
-func WorkspacePath(plist string) string {
-	m := workspaceKey.FindStringSubmatch(plist)
-	if m == nil {
-		return ""
-	}
-	return strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">").Replace(m[1])
-}
+// ---- Xcode DerivedData ----
 
-func readWorkspace(dir string) string {
-	plist := filepath.Join(dir, "info.plist")
-	data, err := os.ReadFile(plist)
-	if err != nil {
-		return ""
-	}
-	if ws := WorkspacePath(string(data)); ws != "" {
-		return ws
-	}
-	// A binary plist: let plutil read it.
-	out, err := run(30*time.Second, "/", "plutil", "-extract", "WorkspacePath", "raw", "-o", "-", plist)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(out)
-}
-
-// RunCopyID returns the no-mistakes run id when p is inside a run copy under
-// worktrees (<worktrees>/<repo>/<run>/...), else "".
-func RunCopyID(worktrees, p string) string {
-	if worktrees == "" || !under(p, worktrees) {
-		return ""
-	}
-	rel, err := filepath.Rel(worktrees, p)
-	if err != nil {
-		return ""
-	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[1]
-}
-
-// DerivedDataVerdict returns why a DerivedData project folder must stay, or ""
-// when it is leftover: its workspace is gone, or is a no-mistakes run copy whose
-// run has ended. runWhy is RunFinished's answer for the run copy, "" when the
-// workspace is not one.
-func DerivedDataVerdict(workspace string, workspaceExists, runCopy bool, runWhy string) string {
-	switch {
-	case workspace == "":
-		return ""
-	case !workspaceExists:
-		return ""
-	case runCopy && runWhy == "":
-		return ""
-	case runCopy:
-		return "its no-mistakes run is still going: " + runWhy
-	}
-	return "its workspace still exists"
-}
-
-func (e *env) sweepDerivedData() {
-	root := e.settings.DerivedDataDir
-	var names []string
-	for _, n := range entries(root) {
-		if derivedProject.MatchString(n) {
-			names = append(names, n)
-		}
-	}
-	if len(names) == 0 {
-		return
+// derivedBusy says why DerivedData must stay for now: the simulator busy check,
+// or a process that names something inside it (an Xcode window build, an app run
+// from it). "" when nothing is using it.
+func derivedBusy(root string) string {
+	if _, why := simulatorsIdle(); why != "" {
+		return why
 	}
 	live, err := liveProcessText()
 	if err != nil {
-		fmt.Fprintf(e.out, "skip derived data %s: %v\n", root, err)
-		return
+		return err.Error()
 	}
-	if xcodebuildProc.MatchString(live) {
-		fmt.Fprintf(e.out, "skip derived data %s: xcodebuild is running\n", root)
-		return
-	}
-	idle := time.Duration(e.settings.ScratchIdleMin) * time.Minute
-	for _, name := range names {
-		p := filepath.Join(root, name)
-		why := ""
-		ws := readWorkspace(p)
-		switch {
-		case e.keep.Blocks(p):
-			why = "kept by keep list"
-		case strings.Contains(live, p):
-			why = "live session (a process uses it)"
-		case time.Since(newest(p)) < idle:
-			why = fmt.Sprintf("changed within %d min", int(idle.Minutes()))
-		case ws != "" && volumeMounted(ws) != nil:
-			why = "its volume is not mounted"
-		default:
-			runID := RunCopyID(e.settings.WorktreesDir, ws)
-			runWhy := ""
-			if runID != "" && exists(ws) {
-				out, err := run(time.Minute, "/", "no-mistakes", "axi", "status", "--run", runID)
-				runWhy = RunFinished(out, runID)
-				if err != nil {
-					runWhy = "no-mistakes could not confirm the run"
-				}
-			}
-			why = DerivedDataVerdict(ws, exists(ws), runID != "", runWhy)
+	for _, p := range []string{root, resolved(root)} {
+		if strings.Contains(live, p+string(filepath.Separator)) {
+			return "a process uses it"
 		}
-		if why != "" {
-			fmt.Fprintf(e.out, "skip derived data %s: %s\n", p, why)
+	}
+	return ""
+}
+
+// sweepDerivedData empties DerivedData, which Xcode rebuilds: every project
+// folder, cache and file in it.
+func (e *env) sweepDerivedData() {
+	root := e.settings.DerivedDataDir
+	list, _ := os.ReadDir(root)
+	if len(list) == 0 {
+		return
+	}
+	// Everything inside goes, so a mistyped setting must not point anywhere else.
+	if filepath.Base(root) != "DerivedData" {
+		fmt.Fprintf(e.out, "skip derived data %s: not a folder named DerivedData\n", root)
+		return
+	}
+	fmt.Fprintf(e.out, "DerivedData %s size=%s\n", root, human(diskBytes(root)))
+	if why := derivedBusy(root); why != "" {
+		fmt.Fprintf(e.out, "skip derived data %s: %s\n", root, why)
+		return
+	}
+	for _, d := range list {
+		p := filepath.Join(root, d.Name())
+		if e.keep.Blocks(p) {
+			fmt.Fprintf(e.out, "skip derived data %s: kept by keep list\n", p)
 			continue
 		}
-		e.drop("derived data", p, filepath.Join(e.settings.ArchiveDir, "videos", "derived-data", name))
+		// Checked again for each entry: a build can start during the sweep.
+		if e.yes {
+			if why := derivedBusy(root); why != "" {
+				fmt.Fprintf(e.out, "skip derived data %s: %s\n", p, why)
+				continue
+			}
+		}
+		e.drop("derived data", p, filepath.Join(e.settings.ArchiveDir, "videos", "derived-data", d.Name()))
 	}
 }
 

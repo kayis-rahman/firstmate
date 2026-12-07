@@ -59,6 +59,7 @@ cat > "$tmp/stubs/ps" <<SH
 [ ! -e "$tmp/scratchlive" ] || echo "bash $SCR/live/run.sh"
 [ ! -e "$tmp/xcodebuild" ] || echo "/usr/bin/xcodebuild -scheme X"
 [ ! -e "$tmp/swiftbuild" ] || echo "/usr/bin/swift-build --package-path /x"
+[ ! -e "$tmp/ddlive" ] || echo "swift-frontend -o $DD/Proj-x/o"
 [ ! -e "$tmp/pupalive" ] || echo "chrome --user-data-dir=$TMPR/puppeteer_dev_chrome_profile-live"
 [ ! -e "$tmp/scratchlive" ] || echo "make -C $HOME/.no-mistakes/worktrees/repo1/WTBUSY"
 SH
@@ -161,22 +162,16 @@ for n in dead live fresh pinned; do head -c 8192 /dev/zero > "$SCR/$n/scratchpad
 touch -t 202001010000 "$SCR/dead/scratchpad/big.bin" "$SCR/dead/scratchpad" "$SCR/dead" "$SCR/live/scratchpad/big.bin" "$SCR/live/scratchpad" "$SCR/live" "$SCR/pinned/scratchpad/big.bin" "$SCR/pinned/scratchpad" "$SCR/pinned"
 touch "$tmp/scratchlive" "$tmp/pupalive"
 # macOS leftovers: Xcode DerivedData, build folders and browser profiles in the temp folder, disk images mounted there
-mkdir -p "$DD/ModuleCache.noindex" "$HOME/proj/Real.xcodeproj" "$HOME/.no-mistakes/worktrees/repo1/WTDONE/App.xcodeproj" "$HOME/.no-mistakes/worktrees/repo1/WTLIVE/App.xcodeproj" "$tmp/extimg"
-dd_folder() { # <name> [workspace]
+mkdir -p "$HOME/proj/Real.xcodeproj" "$HOME/.no-mistakes/worktrees/repo1/WTDONE" "$HOME/.no-mistakes/worktrees/repo1/WTLIVE" "$tmp/extimg"
+dd_folder() { # <name>
   mkdir -p "$DD/$1/Build/Products"; head -c 4096 /dev/zero > "$DD/$1/Build/Products/o"
-  [ -z "${2:-}" ] || printf '<dict><key>WorkspacePath</key>\n<string>%s</string></dict>\n' "$2" > "$DD/$1/info.plist"
 }
 S=abcdefghijklmnopqrstuvwxyzab
-dd_folder "Gone-$S" /nonexistent/Wool.xcodeproj
-dd_folder "NoPlist-$S"
-dd_folder "Proj-$S" "$HOME/proj/Real.xcodeproj"
-dd_folder "RunDone-$S" "$HOME/.no-mistakes/worktrees/repo1/WTDONE/App.xcodeproj"
-dd_folder "RunLive-$S" "$HOME/.no-mistakes/worktrees/repo1/WTLIVE/App.xcodeproj"
-dd_folder "Fresh-$S" /nonexistent/Fresh.xcodeproj
-dd_folder "Pinned-$S" /nonexistent/Pinned.xcodeproj
-dd_folder "Volume-$S" /Volumes/fm-no-such-volume/Wool.xcodeproj
-find "$DD" -exec touch -t 202001010000 {} +
-touch "$DD/Fresh-$S" "$DD/Fresh-$S/info.plist" "$DD/Fresh-$S/Build/Products/o"
+dd_folder "Proj-$S"
+dd_folder "Pinned-$S"
+dd_folder ModuleCache.noindex
+dd_folder CompilationCache.noindex
+printf 'x\n' > "$DD/info.txt"
 for n in wool-dd-final xc-fresh xc-mounted xc-pinned; do mkdir -p "$TMPR/$n/Build/Products"; head -c 4096 /dev/zero > "$TMPR/$n/Build/Products/o"; done
 mkdir -p "$TMPR/gradle-out/.gradle" "$TMPR/gradle-live/build/outputs" "$TMPR/kayis-router-target/debug" "$TMPR/notes" "$TMPR/puppeteer_dev_chrome_profile-old" "$TMPR/puppeteer_dev_chrome_profile-live" "$TMPR/puppeteer_dev_chrome_profile-fresh"
 printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$TMPR/kayis-router-target/CACHEDIR.TAG"
@@ -214,7 +209,8 @@ has "$tmp/report" 'pool: fm-secondmate/abc/.treehouse/mate-pool owner=secondmate
 has "$tmp/report" "pool: $HOME/.treehouse/stray owner=unknown scope=report-only"
 has "$tmp/report" "status=report-only owner=secondmate root abc lease=mate-task"
 # the macOS leftovers and the new tool caches are listed by report with their size, nothing acted on
-has "$tmp/report" "would remove derived data $DD/Gone-$S size="
+has "$tmp/report" "DerivedData $DD size="
+has "$tmp/report" "would remove derived data $DD/CompilationCache.noindex size="
 has "$tmp/report" "would remove cargo folder $TMPR/kayis-router-target size="
 has "$tmp/report" "would detach image $TMPR/wool-a11y-vol image=$TMPR/wool-a11y.sparseimage size="
 has "$tmp/report" "would clean cache uv $TC/uv size="
@@ -244,15 +240,8 @@ has "$tmp/dry" "offer build output $AR/data-1/finished/simbuild size="
 has "$tmp/dry" "would remove scratch $SCR/dead size="
 has "$tmp/dry" "skip scratch $SCR/live: live session (a process uses it)"
 has "$tmp/dry" "skip scratch $SCR/fresh: changed within 120 min"
-# Xcode DerivedData: only a folder whose workspace is gone or is the copy of an ended no-mistakes run goes
-has "$tmp/dry" "would remove derived data $DD/Gone-$S size="
-has "$tmp/dry" "would remove derived data $DD/NoPlist-$S size="
-has "$tmp/dry" "would remove derived data $DD/RunDone-$S size="
-has "$tmp/dry" "skip derived data $DD/Proj-$S: its workspace still exists"
-has "$tmp/dry" "skip derived data $DD/RunLive-$S: its no-mistakes run is still going: run is running"
-has "$tmp/dry" "skip derived data $DD/Fresh-$S: changed within 120 min"
-has "$tmp/dry" "skip derived data $DD/Volume-$S: its volume is not mounted"
-! grep -q 'ModuleCache' "$tmp/dry" || fail "a DerivedData cache folder that is not a project was offered"
+# Xcode DerivedData: everything in it goes, project folders, caches and files alike
+for n in "Proj-$S" "Pinned-$S" ModuleCache.noindex CompilationCache.noindex info.txt; do has "$tmp/dry" "would remove derived data $DD/$n size="; done
 # build folders and browser profiles in the temp folder: idle, unnamed by any process, not a mount point
 has "$tmp/dry" "would remove xcode folder $TMPR/wool-dd-final size="
 has "$tmp/dry" "would remove gradle folder $TMPR/gradle-out size="
@@ -291,6 +280,8 @@ has "$tmp/dry" "would delete simulator iPad Air (U-EXTRA)"
 touch "$tmp/booted"
 hygiene sweep > "$tmp/booted.out"
 has "$tmp/booted.out" "skip simulators: iPad Air is booted"
+has "$tmp/booted.out" "skip derived data $DD: iPad Air is booted"
+! grep -q 'would remove derived data' "$tmp/booted.out" || fail "DerivedData offered while a simulator is booted"
 ! grep -q 'would delete simulator\|would erase simulator' "$tmp/booted.out" || fail "simulators offered while one is booted"
 rm "$tmp/booted"
 cp "$HM/config/hygiene" "$tmp/hygiene.conf"
@@ -310,10 +301,10 @@ hygiene sweep > "$tmp/busy"
 has "$tmp/busy" "skip cache $RUNNER/_work/repo/.gocache: its runner has a job running"
 rm "$tmp/worker"
 
-# a running xcodebuild keeps all DerivedData; a running swift build keeps the SwiftPM cache
+# a running xcodebuild or a process using it keeps all DerivedData; a running swift build keeps the SwiftPM cache
 touch "$tmp/xcodebuild"
 hygiene sweep > "$tmp/xcb"
-has "$tmp/xcb" "skip derived data $DD: xcodebuild is running"
+has "$tmp/xcb" "skip derived data $DD: xcodebuild or a test runner is running"
 has "$tmp/xcb" "skip simulators: xcodebuild or a test runner is running"
 has "$tmp/xcb" "skip cache swiftpm $HOME/Library/Caches/org.swift.swiftpm: a swift or xcode build is running"
 ! grep -q 'would remove derived data' "$tmp/xcb" || fail "DerivedData offered while xcodebuild runs"
@@ -321,8 +312,13 @@ rm "$tmp/xcodebuild"
 touch "$tmp/swiftbuild"
 hygiene sweep > "$tmp/swb"
 has "$tmp/swb" "skip cache swiftpm $HOME/Library/Caches/org.swift.swiftpm: a swift or xcode build is running"
-has "$tmp/swb" "would remove derived data $DD/Gone-$S size="
+has "$tmp/swb" "would remove derived data $DD/Proj-$S size="
 rm "$tmp/swiftbuild"
+touch "$tmp/ddlive"
+hygiene sweep > "$tmp/ddl"
+has "$tmp/ddl" "skip derived data $DD: a process uses it"
+! grep -q 'would remove derived data' "$tmp/ddl" || fail "DerivedData offered while a process uses it"
+rm "$tmp/ddlive"
 
 # keep list: nothing under or above a kept path goes
 printf '%s\n%s\n%s\n%s\n%s\n' "$RUNNER/_work/repo/.gocache/obj" "$POOL/1" "$SCR/pinned" "$DD/Pinned-$S" "$TMPR/xc-pinned" > "$HM/config/hygiene-keep"
@@ -345,9 +341,8 @@ for c in "npm cache clean --force" "go clean -cache" "brew cleanup --prune=all" 
 # macOS leftovers: the leftover ones go; kept, live, recent, mounted, held, and not-build-output ones stay
 has "$tmp/kept" "skip derived data $DD/Pinned-$S: kept by keep list"
 has "$tmp/kept" "skip xcode folder $TMPR/xc-pinned: kept by keep list"
-for n in Gone NoPlist RunDone; do [ ! -e "$DD/$n-$S" ] || fail "leftover DerivedData $n not removed"; done
-for n in Proj RunLive Fresh Pinned Volume; do [ -d "$DD/$n-$S" ] || fail "DerivedData $n removed"; done
-[ -d "$DD/ModuleCache.noindex" ] || fail "DerivedData cache folder removed"
+for n in "Proj-$S" ModuleCache.noindex CompilationCache.noindex info.txt; do [ ! -e "$DD/$n" ] || fail "DerivedData $n not removed"; done
+[ -d "$DD/Pinned-$S" ] && [ -d "$DD" ] || fail "kept DerivedData folder, or DerivedData itself, removed"
 for n in wool-dd-final gradle-out kayis-router-target puppeteer_dev_chrome_profile-old; do [ ! -e "$TMPR/$n" ] || fail "leftover temp folder $n not removed"; done
 for n in xc-fresh xc-mounted xc-pinned notes puppeteer_dev_chrome_profile-live puppeteer_dev_chrome_profile-fresh; do [ -d "$TMPR/$n" ] || fail "temp folder $n removed"; done
 has "$tmp/hdiutil.log" "detach $TMPR/wool-a11y-vol"

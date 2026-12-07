@@ -8,53 +8,6 @@ import (
 	"time"
 )
 
-func TestWorkspacePath(t *testing.T) {
-	plist := "<dict><key>LastAccessedDate</key><date>x</date><key>WorkspacePath</key>\n\t<string>/a/B &amp; C/W.xcodeproj</string></dict>"
-	if got := WorkspacePath(plist); got != "/a/B & C/W.xcodeproj" {
-		t.Errorf("got %q", got)
-	}
-	if WorkspacePath("<dict></dict>") != "" {
-		t.Error("no key must read as empty")
-	}
-}
-
-func TestRunCopyID(t *testing.T) {
-	wt := "/h/.no-mistakes/worktrees"
-	for p, want := range map[string]string{
-		wt + "/repo1/RUN9/Wool.xcodeproj": "RUN9",
-		wt + "/repo1/RUN9":                "RUN9",
-		wt + "/repo1":                     "",
-		"/h/projects/wool/Wool.xcodeproj": "",
-		wt + "-other/r/x":                 "",
-	} {
-		if got := RunCopyID(wt, p); got != want {
-			t.Errorf("%s: got %q want %q", p, got, want)
-		}
-	}
-	if RunCopyID("", "/x/y/z") != "" {
-		t.Error("no worktrees folder means no run copy")
-	}
-}
-
-func TestDerivedDataVerdict(t *testing.T) {
-	for name, tc := range map[string]struct {
-		ws            string
-		exists, copy  bool
-		runWhy, stays string
-	}{
-		"no workspace recorded": {"", false, false, "", ""},
-		"workspace gone":        {"/w", false, false, "", ""},
-		"project still there":   {"/w", true, false, "", "its workspace still exists"},
-		"run copy, run ended":   {"/nm/w", true, true, "", ""},
-		"run copy, run live":    {"/nm/w", true, true, "run is running", "its no-mistakes run is still going: run is running"},
-		"run copy, gone":        {"/nm/w", false, true, "", ""},
-	} {
-		if got := DerivedDataVerdict(tc.ws, tc.exists, tc.copy, tc.runWhy); got != tc.stays {
-			t.Errorf("%s: got %q want %q", name, got, tc.stays)
-		}
-	}
-}
-
 func TestBuildFolderKind(t *testing.T) {
 	root := t.TempDir()
 	mk := func(name string, files ...string) string {

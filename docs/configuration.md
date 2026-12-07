@@ -4327,7 +4327,7 @@ Videos inside a removed folder move to the archive first, like any other removal
 Defaults when absent: the values above, except `project-root`, which defaults to `<home>/projects`; `no-mistakes-logs-dir` and `no-mistakes-eval-dir` also exist for a store outside `~/.no-mistakes`.
 
 `tmp-root` is the shared temp folder checked for stray build folders and mounted images, by default `/private/tmp`.
-`derived-data-dir` is Xcode's DerivedData folder, and `no-mistakes-worktrees-dir` holds the no-mistakes run copies a DerivedData folder may point into.
+`derived-data-dir` is Xcode's DerivedData folder, and `no-mistakes-worktrees-dir` holds the no-mistakes run copies.
 
 The cleanup routines below are listed by `report` as candidates and acted on only by `sweep --yes`:
 
@@ -4336,8 +4336,9 @@ The cleanup routines below are listed by `report` as candidates and acted on onl
 - Old treehouse slots: a slot of this home that holds unmerged or uncommitted work and nothing has changed in for `--old-slot-days` (default 3, `0` turns it off) is first preserved under `<archive-dir>/treehouse-slots/<pool>/<slot>-<time>/` (a verified git bundle of every commit not on a remote, the tracked diff, and a verified tar of uncommitted and untracked files; untracked videos still move to the video archive), then removed. A leased, in-use, secondmate-owned, task-held or kept slot never goes, and a slot stays when the archive volume is unmounted or would drop below 10 GB (or its larger threshold) free.
 - Project branches: in each clone under `project-root`, local branches merged into the default branch go, as do branches whose upstream is gone and whose PR is merged or closed; the default branch and any branch a worktree has checked out never do. Remote branches go only with `sweep --yes --prune-remote-branches`, and only when their PR is merged or closed.
 - Lavish sessions whose board file no longer exists are ended through the Lavish server.
-- Xcode DerivedData: a project folder goes only when its recorded workspace no longer exists or has no `info.plist`, or its workspace is a no-mistakes run copy whose run no-mistakes reports as completed, failed, or cancelled; nothing goes while an `xcodebuild` process runs or a process names the folder, and a folder changed within `scratch-idle-minutes` stays.
-  A workspace on an unmounted `/Volumes` disk keeps its folder.
+- Xcode DerivedData: everything inside `derived-data-dir` goes, project folders and caches such as `CompilationCache.noindex` alike, and Xcode rebuilds it on the next build.
+  Nothing goes while a simulator is booted, an `xcodebuild` or test runner runs, or a process names a path inside it, and the sweep skips a `derived-data-dir` not named `DerivedData`.
+  It has no size budget or free-space trigger of its own.
 - Temp build folders: a folder directly under `tmp-root` that holds Xcode, Gradle, or Cargo build output, or is a `puppeteer_dev_chrome_profile-*` browser profile, goes only when nothing in it changed within `scratch-idle-minutes`, no process command line or working directory names it, the sweep is not running from it, and no volume is mounted on or inside it.
 - iOS simulators: devices outside `simulator-keep` are deleted and kept devices are erased (their apps and data go), only through `xcrun simctl`, and only while no simulator is booted and no `xcodebuild` or test runner runs.
 - no-mistakes run copies: a working copy under `no-mistakes-worktrees-dir` goes only when no-mistakes reports its run as completed, failed, or cancelled, nothing in it changed within `scratch-idle-minutes`, and no process names it; the repo mirrors stay.

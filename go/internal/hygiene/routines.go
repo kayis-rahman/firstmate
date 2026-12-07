@@ -30,7 +30,6 @@ func (e *env) cleanup() {
 	e.sweepHistory()
 	fmt.Fprintln(e.out, "-- ios simulators --")
 	e.sweepSimulators()
-	// Before DerivedData, whose folders for a removed run copy then go too.
 	fmt.Fprintln(e.out, "-- no-mistakes run copies --")
 	e.sweepRunCopies()
 	fmt.Fprintln(e.out, "-- xcode derived data --")
