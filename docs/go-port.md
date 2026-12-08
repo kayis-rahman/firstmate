@@ -18,6 +18,7 @@ Picked helper set (all at full parity):
 Pre-existing non-helper or direct-Go binaries in `go/cmd/`:
 
 - `fm-image-gen` (`bin/fm-image-gen.sh`), `fm-discord-relay`, and `fm-discord-pump` already invoke Go directly.
+- `fm-colab-gpu` (`bin/fm-colab-gpu.sh`) is a direct Go tool: its shell entry point runs `bin/go-pilot/colab-gpu`, built by `bin/fm-go-pilot-build.sh`.
 - `fm-calls` is a direct Go tool with no shell counterpart: `bin/go-pilot/calls` lists the open captain calls Bearings reports, and its package comment owns the usage and output format.
 - `fm-claude-account-choice` is a direct Go tool with no shell counterpart: `bin/fm-spawn.sh` runs `bin/go-pilot/claude-account-choice` under `config/claude-account-policy`, and its package comment owns the usage.
 - `fm-hygiene` is a direct Go tool with no shell counterpart: callers (`bin/fm-watch.sh`'s disk warning, operators) run `bin/go-pilot/hygiene`, built by `bin/fm-go-pilot-build.sh`, and its package comment owns the usage; it asks `bin/fm-disk-limits-lib.sh` for the alarm default.
@@ -138,6 +139,7 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-claude-account-quota.sh | 52 | executed | helper | shell |
 | bin/fm-claude-stop-autoarm.sh | 810 | executed | later-ops | shell |
 | bin/fm-claude-trust.sh | 638 | executed | helper | shell |
+| bin/fm-colab-gpu.sh | 7 | executed | helper | direct-go |
 | bin/fm-codex-account-quota.sh | 51 | executed | helper | shell |
 | bin/fm-codex-stop-park.sh | 347 | executed | later-ops | shell |
 | bin/fm-composer-lib.sh | 2696 | sourced | library | shell |
