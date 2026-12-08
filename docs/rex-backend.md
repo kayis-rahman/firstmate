@@ -34,7 +34,9 @@ Rex exports `TERM_PROGRAM=rex` with `REX_SESSION`, `REX_BLOCK`, `REX_SERVER`, an
 `TERM_PROGRAM=rex` together with `REX_BLOCK` selects Rex, checked after `$TMUX` and `HERDR_ENV=1` and before cmux.
 A tmux or Herdr started inside a Rex block rewrites `TERM_PROGRAM` but inherits the `REX_*` variables, so a nested multiplexer is detected as itself and `REX_BLOCK` alone never selects Rex.
 Auto-detected Rex stays silent, and explicit `--backend`, `FM_BACKEND`, or `config/backend` always win.
-Spawned workers keep the `REX_*` variables and `TERM_PROGRAM`, so a secondmate launched from a Rex-hosted home stays on Rex too.
+Task panes keep the `REX_*` variables and `TERM_PROGRAM`, and a secondmate agent inherits them, so a secondmate launched from a Rex-hosted home stays on Rex too.
+Ship and scout agents share a session with the captain or other tasks, so launch templates other than polytoken's start them without `REX_BLOCK` and `REX_SESSION`; Rex's agent session hook, which asks agents to rename their session, then prints nothing.
+[`bin/fm-spawn.sh`](../bin/fm-spawn.sh) owns that launch boundary.
 
 ## Task shape and metadata
 
@@ -110,7 +112,6 @@ Cleanup closes only the task's block, which closes its tab, and then proves it g
 An already-gone block counts as closed.
 A per-home session left with no tabs is then killed, but only the exact recorded session carrying this home's label, never the launcher session, and never when its view cannot be read.
 Closing a task also removes any `state/.rex-session-owned-<uuid>` record whose session the server no longer lists.
-Ship and scout agents share a session with the captain or other tasks, so [`bin/fm-spawn.sh`](../bin/fm-spawn.sh) starts them without `REX_BLOCK` and `REX_SESSION`; Rex's agent session hook, which asks agents to rename their session, then prints nothing.
 An omitted `windows` field is treated as an empty session for both retirement and adoption, so a crewless secondmate can relaunch into its emptied session.
 When main retires a local secondmate, it checks and retires that secondmate's session using the secondmate home's identity; sessions with tabs or renamed labels are preserved.
 Spawning, reclaiming, and that retirement share one home-wide lock (`state/.rex-session.lock`), so a new tab can never land in a session between its empty check and its kill.
