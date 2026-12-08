@@ -1,0 +1,32 @@
+BASE d5d10fe9: real Claude worker declares paused: at 17:10:13, resumes (sleep 40) at 17:10:46, writes no status line
+--- watcher wakes (supervisor re-arms after each)
+17:10:15 rc=0 signal: $LAB/state/w1.status
+17:10:24 rc=0 stale: primary:fm-w1
+17:11:36 rc=0 stale: primary:fm-w1
+17:12:37 rc=0 stale: primary:fm-w1 (paused 144s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:13:37 rc=0 stale: primary:fm-w1 (paused 204s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:14:37 rc=0 stale: primary:fm-w1 (paused 264s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:15:38 rc=0 stale: primary:fm-w1 (paused 325s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:16:40 rc=0 stale: primary:fm-w1 (paused 386s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:17:41 rc=0 stale: primary:fm-w1 (paused 448s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+--- w1.status
+paused [key=ci] [at=1796749813]: waiting for CI
+--- w1.busy-state (written by real Claude hooks)
+v1 gen=g1796749780.17588.29995 seq=5 state=idle source=claude-hook event=stop ts=1796749888
+--- triage supersessions
+(none)
+
+  Ran 1 shell command
+⏺ ok
+✻ Sautéed for 3s · done 5:10 PM
+❯ CI is green now. Resume work: run the shell command 'sleep 40' in the foreground, then reply with just done. Do not write to any status file.
+  Running sleep 40
+  ⎿  $ sleep 40 (19s)
+     (ctrl+b twice to run in background)
+✽ Ideating… (Run sleep 40 in the foreground · 21s · ↓ 112 tokens)
+  ⎿  Tip: Use git worktrees to run multiple Claude sessions in parallel.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ➜  worker git:(main)  Haiku 5.5  ctx 7%  5h 36% (18:20)  7d 45%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt

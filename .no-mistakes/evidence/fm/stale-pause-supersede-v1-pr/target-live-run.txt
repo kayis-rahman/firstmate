@@ -1,0 +1,108 @@
+TARGET 0ad8e31d: w1=resumed worker, fg=busy since declaring (then later resumed at 17:16:45), mate=secondmate, unk=unknown-busy / keyless / repeated pause
+--- watcher wakes (supervisor re-arms after each)
+17:10:18 rc=0 signal: $LAB/state/w1.status
+17:10:26 rc=0 stale: primary:fm-w1
+17:11:33 rc=0 signal: $LAB/state/fg.status $LAB/state/mate.status
+17:11:42 rc=0 stale: primary:fm-w1
+17:12:39 rc=0 stale: primary:fm-mate (paused 69s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:13:10 rc=0 stale: primary:fm-fg
+17:13:41 rc=0 stale: primary:fm-mate (paused 131s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:14:12 rc=0 stale: primary:fm-fg (paused 163s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:14:20 rc=0 signal: $LAB/state/unk.status
+17:14:42 rc=0 stale: primary:fm-mate (paused 193s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:15:07 rc=0 stale: primary:fm-unk
+17:15:14 rc=0 stale: primary:fm-fg (paused 224s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:15:43 rc=0 stale: primary:fm-mate (paused 253s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:15:48 rc=0 stale: primary:fm-w1 (idle 243s, possible wedge, escalation 1)
+17:15:56 rc=0 signal: $LAB/state/unk.status
+17:16:14 rc=0 stale: primary:fm-fg (paused 285s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:16:34 rc=0 stale: primary:fm-unk
+17:16:46 rc=0 stale: primary:fm-mate (paused 317s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:17:17 rc=0 stale: primary:fm-fg
+17:17:34 rc=0 stale: primary:fm-unk (paused 102s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+17:17:47 rc=0 stale: primary:fm-mate (paused 378s, awaiting external - declared pause, rechecked on a long cadence not a wedge; confirm the wait still holds)
+--- w1.status
+paused [key=ci] [at=1796749815]: waiting for CI
+working [key=ci] [at=1796749849]: resumed after a declared pause (observed busy by supervision)
+--- w1.busy-state (written by real Claude hooks)
+v1 gen=g1796749780.17728.28062 seq=5 state=idle source=claude-hook event=stop ts=1796749889
+--- fg.status
+paused [key=deploy] [at=1796749889]: holding in the foreground for the deploy
+working [key=deploy] [at=1796750205]: resumed after a declared pause (observed busy by supervision)
+--- fg.busy-state (written by real Claude hooks)
+v1 gen=g1796749871.83582.20958 seq=5 state=idle source=claude-hook event=stop ts=1796750227
+--- mate.status
+paused [key=vendor] [at=1796749889]: waiting on vendor
+--- mate.busy-state (written by real Claude hooks)
+v1 gen=g1796749871.83670.28169 seq=5 state=idle source=claude-hook event=stop ts=1796749957
+--- unk.status
+paused: waiting for review
+working [at=1796750116]: resumed after a declared pause (observed busy by supervision)
+paused: waiting for review
+--- unk.busy-state (written by real Claude hooks)
+v1 gen=g1796750054.25294.18112 seq=8 state=idle source=claude-hook event=stop ts=1796750184
+--- triage supersessions
+[2026-12-08T17:10:49+0000] superseded declared pause (worker active again): w1
+[2026-12-08T17:15:16+0000] superseded declared pause (worker active again): unk
+[2026-12-08T17:16:45+0000] superseded declared pause (worker active again): fg
+
+=== pane B-resumed
+  Ran 1 shell command
+⏺ ok
+✻ Sautéed for 4s · done 5:10 PM
+❯ CI is green now. Resume work: run the shell command 'sleep 40' in the foreground, then reply with just done. Do not write to any status file.
+  Running sleep 40
+  ⎿  $ sleep 40 (18s)
+     (ctrl+b twice to run in background)
+✻ Razzle-dazzling… (Run sleep 40 in the foreground · 20s · ↓ 120 tokens)
+  ⎿  Tip: Continue your session in Claude Code Desktop with /desktop
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ➜  worker git:(main)  Haiku 5.5  ctx 7%  5h 36% (18:20)  7d 45%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt
+=== pane B-fg
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /private/var/folders/hd/7lbv4q857kv56nl8fdbnpbkr0000gn/T/fm-lab.ZVLddY/projects/worker
+⚠ Code Mode (experimental) is on
+❯ Run these two shell commands one at a time, each in the foreground, then reply with just done. First: echo 'paused [key=deploy] [at='$(date +%s)']: holding
+  in the foreground for the deploy' >> '/var/folders/hd/7lbv4q857kv56nl8fdbnpbkr0000gn/T//fm-lab.ZVLddY/state/fg.status'   Second: sleep 90
+⏺ Running sleep 90
+  ⎿  $ sleep 90 (34s)
+     (ctrl+b twice to run in background)
+· Scurrying… (Run the two commands sequentially in foreground · 39s · ↓ 513 tokens)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ➜  worker git:(main)  Haiku 5.5  ctx 7%  5h 36% (18:20)  7d 45%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt
+=== pane B-mate
+  Ran 1 shell command
+⏺ ok
+✻ Cooked for 4s · done 5:11 PM
+❯ Run the shell command 'sleep 30' in the foreground, then reply done. Do not write any status file.
+  Running sleep 30
+  ⎿  $ sleep 30 (13s)
+     (ctrl+b twice to run in background)
+· Pontificating… (Run sleep 30 in foreground · 15s · ↓ 119 tokens)
+  ⎿  Tip: Run tasks in the cloud while you keep coding locally · clau.de/web
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ➜  worker git:(main)  Haiku 5.5  ctx 7%  5h 37% (18:20)  7d 45%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt
+=== pane B-unk
+⏺ done
+✻ Brewed for 22s · done 5:15 PM
+❯ Run these two shell commands one at a time in the foreground, then reply done. First: echo 'paused: waiting for review' >>
+  '/var/folders/hd/7lbv4q857kv56nl8fdbnpbkr0000gn/T//fm-lab.ZVLddY/state/unk.status'   Second: sleep 30
+⏺ Running sleep 30
+  ⎿  $ sleep 30 (25s)
+     (ctrl+b twice to run in background)
+✽ Philosophizing… (Append status line, then sleep 30 in foreground · 27s · ↓ 373 tokens)
+  ⎿  Tip: Use /color and /rename to tell your sessions apart
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ➜  worker git:(main)  Haiku 5.5  ctx 7%  5h 39% (18:20)  7d 46%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt

@@ -1,0 +1,6 @@
+== A (base d5d10fe9) readers for resumed worker w1
+state: paused · source: status-log · waiting for CI
+declared wait: [paused [key=ci] [at=1796749813]: waiting for CI]
+== B (target 0ad8e31d) readers for resumed worker w1
+state: working · source: status-log · resumed after a declared pause (observed busy by supervision)
+declared wait: []

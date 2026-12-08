@@ -1,0 +1,11 @@
+Churning idle pane (clock redraws every 0.5s), real tmux + real watcher; busy records written by bin/fm-busy-event.sh
+--- pane
+--- quiet marker: paused [key=ci]: waiting for CI
+--- count of stable polls: 0
+--- status after busy event
+paused [key=ci]: waiting for CI
+working [key=ci] [at=1796751267]: resumed after a declared pause (observed busy by supervision)
+--- triage
+[2026-12-08T17:34:27+0000] superseded declared pause (worker active again): churn
+--- wakes
+17:34:17 signal: $LAB/state/churn.status
