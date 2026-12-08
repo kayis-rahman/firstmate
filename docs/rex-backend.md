@@ -34,7 +34,9 @@ Rex exports `TERM_PROGRAM=rex` with `REX_BLOCK`, `REX_SERVER`, and `REX_BIN_DIR`
 `TERM_PROGRAM=rex` together with `REX_BLOCK` selects Rex, checked after `$TMUX` and `HERDR_ENV=1` and before cmux.
 A tmux or Herdr started inside a Rex block rewrites `TERM_PROGRAM` but inherits the `REX_*` variables, so a nested multiplexer is detected as itself and `REX_BLOCK` alone never selects Rex.
 Auto-detected Rex stays silent, and explicit `--backend`, `FM_BACKEND`, or `config/backend` always win.
-Spawned workers keep the `REX_*` variables and `TERM_PROGRAM`, so a secondmate launched from a Rex-hosted home stays on Rex too.
+Task panes keep the `REX_*` variables and `TERM_PROGRAM`, and a secondmate agent inherits them, so a secondmate launched from a Rex-hosted home stays on Rex too.
+Ship and scout agents share a session with the captain or other tasks, so launch templates other than polytoken's start them without `REX_BLOCK` and `REX_SESSION`; Rex's agent session hook, which asks agents to rename their session, then prints nothing.
+[`bin/fm-spawn.sh`](../bin/fm-spawn.sh) owns that launch boundary.
 
 ## Task shape and metadata
 
@@ -115,7 +117,6 @@ An already-gone block counts as closed.
 A per-home session left with no block, detached blocks included, is then killed, but only the exact recorded session that this home created or that still carries this home's label, never the launcher session, and never when its view or block list cannot be read.
 Programs in a pane may rename their session (Rex's agent session hook asks for it), so each created session is recorded as `state/.rex-session-owned-<uuid>`; a renamed session without that record is preserved.
 Closing a task also removes the records of sessions the server no longer lists.
-Ship and scout agents share a session with the captain or other tasks, so [`bin/fm-spawn.sh`](../bin/fm-spawn.sh) starts them without `REX_BLOCK` and `REX_SESSION`; the hook then prints nothing.
 A Firstmate running inside Rex that cannot resolve its launcher session skips that retirement and prints the same refusal as a launch.
 An omitted `windows` field is treated as an empty session for both retirement and adoption, so a crewless secondmate can relaunch into its emptied session.
 When main retires a local secondmate, it checks and retires that secondmate's session using the secondmate home's identity; sessions that still hold a block are preserved.
