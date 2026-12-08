@@ -151,6 +151,9 @@
 #   firstmate runs in when it runs directly inside Rex, otherwise in its home's
 #   own Rex session; a --secondmate launch opens its tab in that secondmate
 #   home's own Rex session (bin/backends/rex.sh owns placement).
+#   A ship or scout agent from a launch template (polytoken excepted) starts
+#   without REX_BLOCK and REX_SESSION, so Rex's session hook cannot have it
+#   rename that shared session.
 #   t3code is experimental (docs/t3code-backend.md): T3 Code
 #   owns the agent session, so the spawn leases a treehouse slot durably,
 #   launches a T3 thread on it, and sends the launch brief over T3's /mcp
@@ -7849,6 +7852,15 @@ case "$LAUNCH" in
   LAUNCH=${LAUNCH//__CLAUDEADDDIRS__/$CLAUDE_ADD_DIRS}
   ;;
 esac
+# A ship or scout's tab sits in its launcher's own Rex session, and Rex's agent
+# SessionStart hook tells every agent holding REX_BLOCK to rename that session.
+# Without the pane identity the hook prints nothing and a bare
+# `rex session rename` cannot resolve the pane. Only the agent loses it: the pane
+# shell keeps it, and so does a secondmate, which places its own workers by it.
+# polytoken and raw launch commands are skipped: they may be compound commands.
+if [ "$KIND" != secondmate ] && [ "$RAW_LAUNCH" = 0 ] && [ "$HARNESS" != polytoken ]; then
+  LAUNCH="env -u REX_BLOCK -u REX_SESSION $LAUNCH"
+fi
 case "$HARNESS" in
 claude | codex | opencode | pi | pi-signed | grok | kimi | gemini | muse | rovo | agy | devin | commandcode | cortex | kiro | hermes)
   LAUNCH="env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI $LAUNCH"
