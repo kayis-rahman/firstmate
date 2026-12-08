@@ -1,0 +1,30 @@
+# fixed build: worker tab
+⏺ Write(README.md)
+  ⎿  Added 5 lines
+      1  # widget
+      2 +
+      3 +## Usage
+      4 +
+      5 +Clone this repository to get the widget project.
+      6 +See this README for project notes.
+  Committed b6ac650, ran 2 shell commands
+⏺ I added a ## Usage section to README.md and committed it as b6ac650. The worktree started on a detached HEAD, so I created the branch fm/usage-head to hold the commit. Nothing was pushed.
+  The project has only a title in its README, so the usage text is generic: "Clone this repository to get the widget project. See this README for project notes." Replace it once there are real usage
+  steps.
+  I wrote the output of the REX_ command (variable names only) to /private/tmp/fmr.vHdeUC/home-head/data/usage-head/report.md:
+  REX_BIN_DIR
+  REX_SERVER
+  I'm stopping here, as the brief asked.
+✻ Brewed for 12s · done 5:05 PM
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ➜  proj-head git:(fm/usage-head)  Sonnet 5.5  ctx 8%  5h 33% (18:20)  7d 45%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+
+# server view after the worker finished
+{"label":"main","windows":[{"label":"captain","blocks":["shell"]},{"label":"fm-usage-head","blocks":["fm-firstmate-7d460f9f-usage-head"]}]}
+
+# agent process environment (REX_ names)
+REX_BIN_DIR
+REX_SERVER

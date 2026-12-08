@@ -1,0 +1,8 @@
+# private Rex server; REX_BLOCK and REX_SESSION removed; 2 sessions
+Error: session target default is ambiguous: multiple sessions are available
+  captain-main   …f70588
+  other-project  …b5ba05
+rc=3
+captain-main
+other-project
+➜  fmr.vHdeUC

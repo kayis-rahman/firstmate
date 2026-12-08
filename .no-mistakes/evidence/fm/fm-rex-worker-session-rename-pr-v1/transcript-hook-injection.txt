@@ -1,0 +1,5 @@
+# Claude Code session transcripts of the real workers: was Rex's rename instruction injected at session start?
+-private-tmp-fmr-vHdeUC-pool--treehouse-proj-base-d88eb5-1-proj-base  transcript=47a9df54-5f2b-4ab7-92cd-31c5d703bd62.jsonl  task=home-base/data/widget-base/report.md  rename_instruction_lines=2
+-private-tmp-fmr-vHdeUC-pool--treehouse-proj-base-d88eb5-1-proj-base  transcript=e330c07c-4d57-4189-ba86-a35acc11556e.jsonl  task=home-base/data/usage-base/report.md  rename_instruction_lines=2
+-private-tmp-fmr-vHdeUC-pool--treehouse-proj-base-d88eb5-2-proj-base  transcript=766b001f-5e13-45f0-b52e-43254f93d652.jsonl  task=home-base/data/docs-base/report.md  rename_instruction_lines=2
+-private-tmp-fmr-vHdeUC-pool--treehouse-proj-head-505b39-1-proj-head  transcript=7ab35b81-b9f4-4e27-96e9-d7d531f89b4e.jsonl  task=home-head/data/usage-head/report.md  rename_instruction_lines=0

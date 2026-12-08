@@ -1,0 +1,4 @@
+not ok - claude-absent-a1: the agent must not inherit the Rex pane identity (missing: 'agent=unset/unset')
+--- output ---
+agent=block:aaaa/session:bbbb
+pane=block:aaaa

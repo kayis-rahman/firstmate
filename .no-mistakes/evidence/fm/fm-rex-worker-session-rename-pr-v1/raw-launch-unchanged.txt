@@ -1,0 +1,3 @@
+# raw compound launch command, output written by the command itself in the task pane
+first-half
+REX_BLOCK=block:01a256a4-d42f-729b-b02c-8d8b7596716a

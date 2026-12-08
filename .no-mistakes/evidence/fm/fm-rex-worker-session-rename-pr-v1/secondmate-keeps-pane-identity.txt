@@ -1,0 +1,7 @@
+# secondmate agent process environment (REX_ names and block)
+pid 3422
+REX_BLOCK=block:01a256a4-3b60-7e2c-a2fb-7dd75df2a5b9
+REX_SERVER=unix:///private/tmp/fmr.vHdeUC/s.sock
+# recorded block: block:01a256a4-3b60-7e2c-a2fb-7dd75df2a5b9
+# sessions
+["main","2ndmate-labmate-466c945c","other-project"]

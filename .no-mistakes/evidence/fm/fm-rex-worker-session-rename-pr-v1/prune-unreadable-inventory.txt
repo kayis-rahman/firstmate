@@ -1,0 +1,22 @@
+# records before
+.rex-session-owned-00000000-0000-7000-8000-00000000dead
+.rex-session-owned-01a25696-969c-7c9a-a968-76b48af70588
+
+# teardown with 'rex ls --json' failing
+38179 46061 54403
+teardown: force-killing leaked worktree process(es) for usage-head: 46061
+🌳 Worktree returned to pool.
+teardown usage-head complete (window 01a25696-969c-7c9a-a968-76b48af70588:01a256
+9d-4d73-7a73-8156-2ecea647cfb3, worktree /private/tmp/fmr.vHdeUC/pool/.treehouse
+/proj-head-505b39/1/proj-head)
+Backlog: usage-head just finished (config/backlog-backend selects manual editing
+). Update /private/tmp/fmr.vHdeUC/home-head/data/backlog.md - move usage-head to
+ Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only wo
+rk whose blockers are gone and date is due.
+teardown-rc=0
+➜  fmr.vHdeUC
+# records after
+.rex-session-owned-00000000-0000-7000-8000-00000000dead
+.rex-session-owned-01a25696-969c-7c9a-a968-76b48af70588
+# session view
+{"label":"main","windows":["captain"]}

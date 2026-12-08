@@ -1,0 +1,10 @@
+# fixed build scout report
+# Scout report: widget README audit
+README.md is a single line, "# widget". It has no description, install, usage, config, license, or contributing sections.
+Missing: what widget does, how to install and run it, usage examples, configuration (including any REX_* variables), and license.
+`env | grep '^REX_' | cut -d= -f1` output:
+REX_BIN_DIR
+REX_SERVER
+# session view
+{"label":"main","windows":["captain","fm-scout-head"]}
+rename_instruction_lines=0
