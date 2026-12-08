@@ -2,6 +2,7 @@
 # Behavior tests for bin/fm-colab-gpu.sh against a fake colab CLI: no runtime,
 # network, or compute units. The one thing that matters most is that no path
 # leaves a runtime up.
+# shellcheck disable=SC2015 # fail() exits, so "A && B || fail" is a plain assertion.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
