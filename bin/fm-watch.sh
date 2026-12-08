@@ -542,8 +542,9 @@ hash_pane() {
 }
 
 # window_is_busy: 0 when the semantic busy-state contract (bin/fm-busy-lib.sh)
-# reports busy. Idle, unknown, and dead return 1, so a converted
-# adapter whose semantic state is missing, malformed, stale, or unverified is
+# reports busy, leaving the full verdict in WINDOW_BUSY_VERDICT. Idle, unknown,
+# and dead return 1, so a converted adapter whose semantic state is missing,
+# malformed, stale, or unverified is
 # treated as not-provably-working and surfaces rather than being absorbed.
 # <tail40> is the same bounded capture already read for hashing and is passed
 # into the contract's harness-scoped rendered-text checks: the Grok/Rovo/AGY
@@ -559,6 +560,7 @@ window_is_busy() {  # <window> <tail40>
     verdict=$(fm_busy_classify "$(window_backend "$w")" "$w" "$(window_harness "$w")" \
       "${task:-unknown}" "$STATE" "$tail40")
   fi
+  WINDOW_BUSY_VERDICT=$verdict
   case "$verdict" in
     busy\ *) return 0 ;;
     *) return 1 ;;
@@ -2573,6 +2575,30 @@ busy_stream_snapshot_current() {  # <task> <observed snapshot>
   [ "$current" = "$2" ] || return 1
   read -r gen request rev ts <<< "$current"
   [ "$(( $(date +%s) - ts ))" -ge "$STREAM_SILENT_MAX_SECS" ]
+}
+
+# A worker proven idle under its declared pause and busy again has
+# resumed, so that pause must stop driving alarms even when the worker wrote no
+# later line. An idle or dead poll records which declaration was quiet; a later
+# busy poll of that same declaration appends a working: line under its key, which
+# every reader of the declared wait already honors. An unknown verdict proves
+# nothing, so a declared foreground wait keeps its pause.
+supersede_resumed_pause() {  # <task> <window-key> <busy-verdict>
+  local statusf="$STATE/$1.status" marker="$STATE/.paused-quiet-$2" last key
+  last=$(status_declared_wait_line "$statusf")
+  status_is_paused "$last" || { rm -f "$marker"; return 0; }
+  case "$3" in
+    idle\ *|dead\ *) printf '%s' "$last" > "$marker"; return 0 ;;
+    busy\ *) ;;
+    *) return 0 ;;
+  esac
+  [ "$(cat "$marker" 2>/dev/null || true)" = "$last" ] || return 0
+  key=$(_fm_decision_key "$last" '') || key=
+  fm_wake_status_append_self_announced "$STATE" "$statusf" \
+    "working${key:+ [key=$key]}: resumed after a declared pause (observed busy by supervision)"
+  [ "$?" -le 1 ] || return 0
+  rm -f "$marker"
+  triage_log "superseded declared pause (worker active again): $1"
 }
 
 # A declared wait no longer explains quiet when its run is parked at a human-owed
@@ -5032,6 +5058,11 @@ EOF
     # content cannot suppress stale detection. Read once per window per poll and
     # reused below so a busy verdict is consistent within one cycle.
     if window_is_busy "$w" "$tail40"; then busy_now=0; else busy_now=1; fi
+    # A mate is busy handling its own wakes while its external wait still holds,
+    # so only an ordinary worker's activity ends its pause.
+    if [ "$kind" != secondmate ] && [ -n "$task" ]; then
+      supersede_resumed_pause "$task" "$key" "$WINDOW_BUSY_VERDICT"
+    fi
     if [ "$kind" != secondmate ] && [ -n "$task" ]; then
       if [ "$busy_now" -ne 0 ] && handle_usage_limit "$w" "$task" "$tail40"; then
         continue
