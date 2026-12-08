@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Behavior tests for bin/fm-colab-gpu.sh against a fake colab CLI: no runtime,
+# network, or compute units. The one thing that matters most is that no path
+# leaves a runtime up.
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+fail() { printf 'not ok - %s\n' "$1" >&2; [ -f "${LOG:-}" ] && cat "$LOG" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+
+if ! command -v go >/dev/null 2>&1; then
+  printf 'ok - # SKIP go toolchain not installed\n'
+  exit 0
+fi
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/code/bin/go-pilot" "$TMP/up"
+cp "$ROOT/bin/fm-colab-gpu.sh" "$TMP/code/bin/"
+( cd "$ROOT/go" && go build -o "$TMP/code/bin/go-pilot/colab-gpu" ./cmd/fm-colab-gpu ) || fail "go build failed"
+TOOL="$TMP/code/bin/fm-colab-gpu.sh"
+LOG="$TMP/out"
+
+# The fake keeps one file per live runtime in $FAKE/up, holding its GPU.
+cat > "$TMP/colab" <<'SH'
+#!/usr/bin/env bash
+cmd=$1; shift
+name= gpu=
+args=("$@")
+while [ $# -gt 0 ]; do
+  case $1 in -s) name=$2; shift ;; --gpu) gpu=$2; shift ;; esac
+  shift
+done
+echo "$cmd ${args[*]}" >> "$FAKE/calls"
+case $cmd in
+  usage) printf 'Current balance: 100.00 compute units\nUsage rate: 2.00/hr\n' ;;
+  sessions) for f in "$FAKE"/up/*; do [ -e "$f" ] && echo "[${f##*/}] ep | Hardware: $(cat "$f") | Shape: Standard"; done; true ;;
+  new) case " ${FAKE_NO_GPU:-} " in *" $gpu "*) echo "HTTP 503"; exit 1 ;; esac; echo "$gpu" > "$FAKE/up/$name" ;;
+  stop) [ -e "$FAKE/up/$name" ] || { echo "Session '$name' not found."; exit 1; }; rm "$FAKE/up/$name" ;;
+  upload) ;;
+  exec) [ -z "${FAKE_SLOW:-}" ] || sleep "$FAKE_SLOW"; [ -z "${FAKE_EXEC_FAILS:-}" ] || { echo "boom token=sekrit"; exit 1; } ;;
+  download) printf 'result' > "${args[${#args[@]}-1]}" ;;
+esac
+SH
+chmod +x "$TMP/colab"
+export FAKE="$TMP" FM_COLAB_BIN="$TMP/colab" FM_COLAB_GPU_STATE="$TMP/state" FM_COLAB_GPU_IDLE=2s
+# A 1x1 PNG.
+printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' | base64 -d > "$TMP/in.png"
+printf 'glb' > "$TMP/in.glb"
+
+up() { find "$TMP/up" -type f | wc -l | tr -d ' '; }
+reset() { rm -rf "$TMP"/up/* "$TMP/state" "$TMP/calls"; }
+mesh() { "$TOOL" mesh --input "$TMP/in.png" --out "$TMP/m.glb" "$@" > "$LOG" 2>&1; }
+wait_down() { local _; for _ in $(seq 100); do [ "$(up)" = 0 ] && return 0; sleep 0.1; done; return 1; }
+
+mesh || fail "mesh job failed"
+[ "$(cat "$TMP/m.glb")" = result ] && [ "$(up)" = 1 ] || fail "success should write output and stay warm"
+grep -q 'run cost about' "$LOG" && grep -q 'compute units before 100.00' "$LOG" || fail "units not reported"
+pass "job writes its output, reports units, and stays warm"
+
+mesh && fail "second job should refuse while a runtime is up"
+grep -q 'already up' "$LOG" && [ "$(up)" = 1 ] || fail "refusal should leave the runtime alone"
+mesh --reuse || fail "--reuse failed"
+[ "$(grep -c '^new ' "$TMP/calls")" = 1 ] || fail "--reuse started a second runtime"
+wait_down || fail "idle timer did not stop the runtime"
+pass "refuses a second runtime, reuses on request, and stops when idle"
+
+reset
+FAKE_EXEC_FAILS=1 mesh && fail "failing job should exit non-zero"
+[ "$(up)" = 0 ] || fail "failed job left a runtime up"
+grep -q sekrit "$LOG" && fail "token was printed"
+pass "a failed job stops its runtime and redacts tokens"
+
+reset
+FAKE_SLOW=3 "$TOOL" mesh --input "$TMP/in.png" --out "$TMP/m.glb" > "$LOG" 2>&1 &
+job=$!
+for _ in $(seq 100); do grep -q '^exec ' "$TMP/calls" 2>/dev/null && break; sleep 0.1; done
+kill -TERM "$job"
+wait "$job" && fail "interrupted job should exit non-zero"
+[ "$(up)" = 0 ] || fail "interrupted job left a runtime up"
+pass "an interrupted job stops its runtime"
+
+reset
+FAKE_SLOW=3 "$TOOL" mesh --input "$TMP/in.png" --out "$TMP/m.glb" > "$LOG" 2>&1 &
+job=$!
+for _ in $(seq 100); do grep -q '^exec ' "$TMP/calls" 2>/dev/null && break; sleep 0.1; done
+kill -KILL "$job"
+wait "$job" 2>/dev/null
+wait_down || fail "killed job's runtime was not reaped"
+pass "a killed job's runtime is stopped by the idle timer"
+
+reset
+FAKE_NO_GPU=T4 mesh --stop || fail "mesh should fall back to L4"
+grep -q 'new .*--gpu L4' "$TMP/calls" && [ "$(up)" = 0 ] || fail "no L4 fallback, or --stop left it up"
+reset
+"$TOOL" texture --input "$TMP/in.glb" --image "$TMP/in.png" --out "$TMP/t.glb" --gpu t4 > "$LOG" 2>&1 && fail "texture accepted a T4"
+[ "$(up)" = 0 ] || fail "refused job started a runtime"
+"$TOOL" video --input "$TMP/in.png" --prompt waves --out "$TMP/v.mp4" --stop > "$LOG" 2>&1 || fail "video failed"
+grep -q 'new .*--gpu L4' "$TMP/calls" || fail "video should default to L4"
+pass "picks the GPU each job allows"
+
+reset
+mkdir -p "$TMP/state"
+echo L4 > "$TMP/up/fmgpu-l4-1"
+echo T4 > "$TMP/up/someone-else"
+"$TOOL" sweep > "$LOG" 2>&1 || fail "sweep failed"
+[ ! -e "$TMP/up/fmgpu-l4-1" ] && [ -e "$TMP/up/someone-else" ] || fail "sweep must stop only its own runtimes"
+pass "sweep stops only this tool's runtimes"

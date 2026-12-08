@@ -394,6 +394,10 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/colab-gpu.md",
+      "audience": "operator-current"
+    },
+    {
       "path": "docs/captain-hold-lifecycle.md",
       "audience": "maintainer-architecture"
     },
