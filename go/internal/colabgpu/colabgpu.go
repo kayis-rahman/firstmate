@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -50,8 +49,8 @@ type File struct{ Local, Remote string }
 
 // Job is one model run.
 type Job struct {
-	Notebook string   // embedded notebook name without extension
-	GPUs     []string // acceptable accelerators, tried in order
+	Notebook string // embedded notebook name without extension
+	GPU      string // accelerator
 	Inputs   []File
 	Output   File
 	Reuse    bool // run on a warm runtime if one is up
@@ -275,38 +274,26 @@ func (t *Tool) acquire(ctx context.Context, job Job) (Session, bool, error) {
 		if !job.Reuse {
 			return Session{}, false, fmt.Errorf("runtime %s (%s) is already up; pass --reuse to run on it, or 'fm-colab-gpu.sh sweep' to stop it", s.Name, s.GPU)
 		}
-		if slices.Contains(job.GPUs, s.GPU) {
+		if s.GPU == job.GPU {
 			t.logf("reusing warm runtime %s (%s)", s.Name, s.GPU)
 			return s, true, t.touch(s.Name)
 		}
-		t.logf("warm runtime %s is a %s, this job needs %s", s.Name, s.GPU, strings.Join(job.GPUs, " or "))
+		t.logf("warm runtime %s is a %s, this job needs %s", s.Name, s.GPU, job.GPU)
 		if err := t.stop(s.Name); err != nil {
 			return Session{}, false, err
 		}
 	}
-	var errs []error
-	for _, gpu := range job.GPUs {
-		s := Session{Name: fmt.Sprintf("%s%s-%d", Prefix, strings.ToLower(gpu), time.Now().Unix()), GPU: gpu}
-		if err := t.touch(s.Name); err != nil {
-			return Session{}, false, err
-		}
-		t.logf("starting a %s runtime", gpu)
-		args := []string{"new", "-s", s.Name, "--gpu", gpu}
-		if gpu == "T4" {
-			args = append(args, "--high-mem") // 12 GB of RAM is too little for meshing
-		}
-		if _, err := t.colab(ctx, false, args...); err != nil {
-			// A failed or interrupted "new" may still have created it.
-			t.logf("could not start a %s runtime", gpu)
-			errs = append(errs, err, t.stop(s.Name))
-			if ctx.Err() != nil {
-				break
-			}
-			continue
-		}
-		return s, false, nil
+	s := Session{Name: fmt.Sprintf("%s%s-%d", Prefix, strings.ToLower(job.GPU), time.Now().Unix()), GPU: job.GPU}
+	if err := t.touch(s.Name); err != nil {
+		return Session{}, false, err
 	}
-	return Session{}, false, errors.Join(errs...)
+	t.logf("starting a %s runtime", s.GPU)
+	if _, err := t.colab(ctx, false, "new", "-s", s.Name, "--gpu", s.GPU); err != nil {
+		// A failed or interrupted "new" may still have created it.
+		t.logf("could not start a %s runtime", s.GPU)
+		return Session{}, false, errors.Join(err, t.stop(s.Name))
+	}
+	return s, false, nil
 }
 
 // Run executes job and releases the runtime unless it is left warm on success.

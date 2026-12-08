@@ -10,7 +10,7 @@ Build the helper with `bin/fm-go-pilot-build.sh`.
 
 ```sh
 bin/fm-colab-gpu.sh mesh    --input subject.png --out mesh.glb
-bin/fm-colab-gpu.sh texture --input mesh.glb --image subject.png --out textured.glb
+bin/fm-colab-gpu.sh texture --input subject.png --out textured.glb
 bin/fm-colab-gpu.sh video   --input frame.png --prompt "..." --out clip.mp4
 bin/fm-colab-gpu.sh sweep
 ```
@@ -30,16 +30,22 @@ Each model's install steps and run steps are the notebooks in `go/internal/colab
 Model weights are downloaded onto each new runtime and reused only while it is warm.
 Google Drive is not used as a cache because mounting it needs a browser consent on every new runtime.
 
+## 3D jobs
+
+`mesh` and `texture` run Microsoft TRELLIS.2 through ComfyUI's built-in nodes, on an L4 unless `--gpu a100` is given.
+`texture` does not paint an existing mesh file.
+It rebuilds the shape from the image, and the same image, `--seed` and `--faces` give the same shape as `mesh`.
+Microsoft's own code is not used because it needs NVIDIA's `nvdiffrast`, whose licence allows non-commercial use only.
+
 ## Models and licences
 
 | Job | Source | Licence |
 | --- | --- | --- |
-| mesh | `Comfy-Org/Hunyuan-3D-2.1` on Hugging Face, run by ComfyUI v0.47.5 (GPL-3.0) | Tencent Hunyuan 3D 2.1 Community License |
-| texture | `Tencent-Hunyuan/Hunyuan3D-2.1` code and `tencent/Hunyuan3D-2.1` weights | Tencent Hunyuan 3D 2.1 Community License; some source headers say non-commercial |
-| texture | `facebook/dinov2-giant` | Apache-2.0 |
-| texture | Real-ESRGAN x4plus | BSD-3-Clause |
+| all | ComfyUI v0.47.5 | GPL-3.0 |
+| mesh, texture | `Comfy-Org/TRELLIS.2` revision `430a9d09`, repackaged from `microsoft/TRELLIS.2-4B` | MIT |
+| mesh, texture | DINOv3 ViT-L image encoder, bundled in `Comfy-Org/TRELLIS.2` | [DINOv3 License](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) |
+| mesh, texture | `Comfy-Org/BiRefNet` revision `884af709` | MIT |
 | video | `Comfy-Org/Wan_2.2_ComfyUI_Repackaged`, I2V 14B FP8 | Apache-2.0 |
 | video | lightx2v 4-step LoRAs from the same repository | Apache-2.0 |
 
-The Tencent licence does not apply in the European Union, the United Kingdom, or South Korea.
-Read it before using mesh or texture output.
+The DINOv3 License allows commercial use, forbids military and other trade-controlled uses, and binds anyone who uses the weights.

@@ -47,7 +47,6 @@ chmod +x "$TMP/colab"
 export FAKE="$TMP" FM_COLAB_BIN="$TMP/colab" FM_COLAB_GPU_STATE="$TMP/state" FM_COLAB_GPU_IDLE=2s
 # A 1x1 PNG.
 printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' | base64 -d > "$TMP/in.png"
-printf 'glb' > "$TMP/in.glb"
 
 up() { find "$TMP/up" -type f | wc -l | tr -d ' '; }
 reset() { rm -rf "$TMP"/up/* "$TMP/state" "$TMP/calls"; }
@@ -91,14 +90,18 @@ wait_down || fail "killed job's runtime was not reaped"
 pass "a killed job's runtime is stopped by the idle timer"
 
 reset
-FAKE_NO_GPU=T4 mesh --stop || fail "mesh should fall back to L4"
-grep -q 'new .*--gpu L4' "$TMP/calls" && [ "$(up)" = 0 ] || fail "no L4 fallback, or --stop left it up"
+FAKE_NO_GPU=L4 mesh && fail "mesh should fail when no L4 is free"
+[ "$(up)" = 0 ] || fail "failed start left a runtime up"
+[ "$(grep -c '^new ' "$TMP/calls")" = 1 ] || fail "must not fall back to another GPU by itself"
 reset
-"$TOOL" texture --input "$TMP/in.glb" --image "$TMP/in.png" --out "$TMP/t.glb" --gpu t4 > "$LOG" 2>&1 && fail "texture accepted a T4"
+mesh --gpu t4 && fail "mesh accepted a T4"
 [ "$(up)" = 0 ] || fail "refused job started a runtime"
+"$TOOL" texture --input "$TMP/in.png" --out "$TMP/t.glb" --stop > "$LOG" 2>&1 || fail "texture failed"
 "$TOOL" video --input "$TMP/in.png" --prompt waves --out "$TMP/v.mp4" --stop > "$LOG" 2>&1 || fail "video failed"
-grep -q 'new .*--gpu L4' "$TMP/calls" || fail "video should default to L4"
-pass "picks the GPU each job allows"
+[ "$(grep -c '^new .*--gpu L4' "$TMP/calls")" = 2 ] || fail "texture and video should default to L4"
+mesh --gpu a100 --stop || fail "--gpu a100 failed"
+grep -q 'new .*--gpu A100' "$TMP/calls" && [ "$(up)" = 0 ] || fail "no A100 on request, or --stop left it up"
+pass "uses an L4 unless an A100 is asked for"
 
 reset
 mkdir -p "$TMP/state"

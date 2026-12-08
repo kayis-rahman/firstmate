@@ -25,20 +25,22 @@ Run a model on an on-demand Colab GPU. The runtime starts for the job, stays war
 for 5 idle minutes, then stops. Any error or interruption stops it at once.
 
 Commands:
-  mesh     --input IMAGE --out MESH.glb                  Hunyuan3D 2.1 shape (T4, else L4)
-  texture  --input MESH.glb --image IMAGE --out OUT.glb  Hunyuan3D 2.1 PBR paint (L4 only)
-  video    --input IMAGE --prompt TEXT --out CLIP.mp4    Wan 2.2 I2V 14B FP8 (L4, or --gpu a100)
-  sweep    [--force]                                     list runtimes, stop this tool's own
+  mesh     --input IMAGE --out MESH.glb                TRELLIS.2 shape
+  texture  --input IMAGE --out TEXTURED.glb            TRELLIS.2 shape with PBR texture
+  video    --input IMAGE --prompt TEXT --out CLIP.mp4  Wan 2.2 I2V 14B FP8
+  sweep    [--force]                                   list runtimes, stop this tool's own
 
 Job options:
-  --gpu t4|l4|a100   accelerator (mesh: t4 or l4; video: l4 or a100)
+  --gpu l4|a100      accelerator (default l4)
   --reuse            run on this tool's warm runtime instead of refusing to start
   --stop             stop the runtime as soon as the job ends
   --timeout D        give up and stop after this long (default 45m, video 90m)
-  --seed N           random seed (mesh, video; default 1)
+  --seed N           random seed (default 1)
 
-Mesh options:
+Mesh and texture options:
   --faces N          simplify to at most N triangles (default 40000; 0 keeps all)
+texture does not paint a mesh file: it rebuilds the shape from the image, and the
+same image, --seed and --faces give the same shape as mesh.
 
 Video options:
   --size WxH         default 832x480, multiples of 16
@@ -46,7 +48,7 @@ Video options:
   --full             20 steps instead of the 4-step LoRA (about 5x slower)
   --negative TEXT    negative prompt (only used with --full)
 
-Images are PNG or JPEG. For mesh, use one subject on a plain background.
+Images are PNG or JPEG. For mesh and texture, use one subject; the background is removed.
 Needs a signed-in colab CLI ('colab usage' must work). See docs/colab-gpu.md.
 `
 
@@ -73,7 +75,6 @@ func run(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.Usage = func() {}
 	input := fs.String("input", "", "")
-	ref := fs.String("image", "", "")
 	out := fs.String("out", "", "")
 	gpu := fs.String("gpu", "", "")
 	reuse := fs.Bool("reuse", false, "")
@@ -121,7 +122,10 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	job := colabgpu.Job{Notebook: command, Reuse: *reuse, Stop: *stop}
+	job := colabgpu.Job{Notebook: "trellis", Reuse: *reuse, Stop: *stop}
+	if job.GPU, err = pickGPU(*gpu); err != nil {
+		return err
+	}
 	limit, ext := 45*time.Minute, ".glb"
 
 	// addImage re-encodes to PNG so the runtime always gets what it expects.
@@ -139,35 +143,15 @@ func run(ctx context.Context, args []string) error {
 		return os.WriteFile(dst, data, 0o600)
 	}
 	switch command {
-	case "mesh":
-		if job.GPUs, err = pickGPU(*gpu, "T4", "L4"); err != nil {
-			return err
-		}
+	case "mesh", "texture":
 		if err := addImage(*input); err != nil {
 			return err
 		}
-		if err := addWorkflow(colabgpu.MeshWorkflow(*seed, *faces)); err != nil {
-			return err
-		}
-	case "texture":
-		if job.GPUs, err = pickGPU(*gpu, "L4"); err != nil {
-			return err
-		}
-		if *ref == "" || !strings.EqualFold(filepath.Ext(*input), ".glb") {
-			return errors.New("texture needs --input MESH.glb and --image REFERENCE")
-		}
-		job.Inputs = append(job.Inputs, colabgpu.File{Local: *input, Remote: "/content/in.glb"})
-		if err := addImage(*ref); err != nil {
+		if err := addWorkflow(colabgpu.ModelWorkflow(*seed, *faces, command == "texture")); err != nil {
 			return err
 		}
 	case "video":
-		limit, ext = 90*time.Minute, ".mp4"
-		if job.GPUs, err = pickGPU(*gpu, "L4", "A100"); err != nil {
-			return err
-		}
-		if *gpu == "" {
-			job.GPUs = []string{"L4"} // A100 only when asked
-		}
+		job.Notebook, limit, ext = "video", 90*time.Minute, ".mp4"
 		v := colabgpu.Video{Prompt: *prompt, Negative: *negative, Frames: *frames, Full: *full, Seed: *seed}
 		if n, err := fmt.Sscanf(*size, "%dx%d", &v.Width, &v.Height); err != nil || n != 2 || v.Width < 16 || v.Height < 16 || v.Width%16 != 0 || v.Height%16 != 0 {
 			return fmt.Errorf("--size %q must be WxH in multiples of 16", *size)
@@ -223,17 +207,16 @@ func newTool(idle time.Duration) (*colabgpu.Tool, error) {
 	return &colabgpu.Tool{Colab: bin, StateDir: state, Self: self, Idle: idle, Log: os.Stderr}, nil
 }
 
-// pickGPU returns the asked accelerator, or every allowed one in order.
-func pickGPU(asked string, allowed ...string) ([]string, error) {
-	if asked == "" {
-		return allowed, nil
+// pickGPU returns the asked accelerator. Every job fits an L4; an A100 is used
+// only when asked.
+func pickGPU(asked string) (string, error) {
+	switch strings.ToUpper(asked) {
+	case "", "L4":
+		return "L4", nil
+	case "A100":
+		return "A100", nil
 	}
-	for _, g := range allowed {
-		if strings.EqualFold(g, asked) {
-			return []string{g}, nil
-		}
-	}
-	return nil, fmt.Errorf("--gpu %s is not allowed for this job (use %s)", asked, strings.ToLower(strings.Join(allowed, " or ")))
+	return "", fmt.Errorf("--gpu %s is not allowed (use l4 or a100)", asked)
 }
 
 func toPNG(src, dst string) error {

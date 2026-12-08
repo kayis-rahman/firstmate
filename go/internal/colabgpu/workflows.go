@@ -11,23 +11,65 @@ type node struct {
 
 func link(id string, output int) []any { return []any{id, output} }
 
-// MeshWorkflow is ComfyUI's Hunyuan3D 2.1 image-to-shape graph, simplified to
-// at most faces triangles (0 keeps the raw surface, often 400k+).
-func MeshWorkflow(seed int64, faces int) ([]byte, error) {
-	return json.MarshalIndent(map[string]node{
-		"ckpt":   {"ImageOnlyCheckpointLoader", map[string]any{"ckpt_name": "hunyuan_3d_v2.1.safetensors"}},
-		"image":  {"LoadImage", map[string]any{"image": "in.png"}},
-		"vision": {"CLIPVisionEncode", map[string]any{"clip_vision": link("ckpt", 1), "image": link("image", 0), "crop": "none"}},
-		"cond":   {"Hunyuan3Dv2Conditioning", map[string]any{"clip_vision_output": link("vision", 0)}},
-		"model":  {"ModelSamplingAuraFlow", map[string]any{"model": link("ckpt", 0), "shift": 1.0}},
-		"latent": {"EmptyLatentHunyuan3Dv2", map[string]any{"resolution": 4096, "batch_size": 1}},
-		"sample": {"KSampler", map[string]any{"model": link("model", 0), "positive": link("cond", 0), "negative": link("cond", 1),
-			"latent_image": link("latent", 0), "seed": seed, "steps": 30, "cfg": 5.0, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
-		"voxel": {"VAEDecodeHunyuan3D", map[string]any{"samples": link("sample", 0), "vae": link("ckpt", 2), "num_chunks": 8000, "octree_resolution": 256}},
-		"mesh":  {"VoxelToMesh", map[string]any{"voxel": link("voxel", 0), "algorithm": "surface net", "threshold": 0.6}},
-		"small": {"DecimateMesh", map[string]any{"mesh": link("mesh", 0), "target_face_count": faces, "placement_mode": "midpoint"}},
-		"save":  {"SaveGLB", map[string]any{"mesh": link("small", 0), "filename_prefix": "fm/mesh"}},
-	}, "", " ")
+// ModelWorkflow is ComfyUI's TRELLIS.2 image-to-3D template at 1024 resolution:
+// structure, then shape at 512, then shape upsampled to 1024, remeshed and
+// simplified to at most faces triangles (0 keeps them all). With texture it also
+// generates PBR materials and bakes them, plus a normal map, onto that shape.
+// The same image, seed and faces give the same shape with or without texture.
+func ModelWorkflow(seed int64, faces int, texture bool) ([]byte, error) {
+	sample := func(model, stage string, steps int, cfg float64, scheduler string) node {
+		return node{"KSampler", map[string]any{"model": link(model, 0), "positive": link(stage, 0), "negative": link(stage, 1),
+			"latent_image": link(stage, 2), "seed": seed, "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": scheduler, "denoise": 1.0}}
+	}
+	// guided keeps classifier-free guidance to the early part of sampling and rescales it.
+	guided := func(g map[string]node, name string, end, rescale float64) {
+		g[name+"_cfg"] = node{"CFGOverride", map[string]any{"model": link("unet", 0), "cfg": 1.0, "start_percent": end, "end_percent": 1.0}}
+		g[name] = node{"RescaleCFG", map[string]any{"model": link(name+"_cfg", 0), "multiplier": rescale}}
+	}
+	g := map[string]node{
+		"unet":      {"UNETLoader", map[string]any{"unet_name": "trellis_2_bf16.safetensors", "weight_dtype": "default"}},
+		"vision":    {"CLIPVisionLoader", map[string]any{"clip_name": "dino_v3_vit_l.safetensors"}},
+		"shape_vae": {"VAELoader", map[string]any{"vae_name": "trellis_2_shape_vae_bf16.safetensors"}},
+		"bg_model":  {"LoadBackgroundRemovalModel", map[string]any{"bg_removal_name": "birefnet.safetensors"}},
+		"image":     {"LoadImage", map[string]any{"image": "in.png"}},
+		"mask":      {"RemoveBackground", map[string]any{"bg_removal_model": link("bg_model", 0), "image": link("image", 0)}},
+		"crop": {"ImageCropToMask", map[string]any{"images": link("image", 0), "masks": link("mask", 0),
+			"width": 1024, "height": 1024, "pad_factor": 1.1, "grow_mask": 0, "background": "#000000"}},
+		"cond":          {"Trellis2Conditioning", map[string]any{"clip_vision_model": link("vision", 0), "image": link("crop", 0)}},
+		"empty":         {"EmptyTrellis2LatentStructure", map[string]any{"batch_size": 1}},
+		"structure_mod": {"ModelSamplingSD3", map[string]any{"model": link("structure_cfg_rescaled", 0), "shift": 5.0}},
+		"structure": {"KSampler", map[string]any{"model": link("structure_mod", 0), "positive": link("cond", 0), "negative": link("cond", 1),
+			"latent_image": link("empty", 0), "seed": seed, "steps": 12, "cfg": 7.5, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}},
+		"voxel":       {"VaeDecodeStructureTrellis2", map[string]any{"samples": link("structure", 0), "vae": link("shape_vae", 0), "resolution": "32"}},
+		"shape_stage": {"Trellis2ShapeStage", map[string]any{"positive": link("cond", 0), "negative": link("cond", 1), "voxel": link("voxel", 0)}},
+		"shape_low":   sample("shape_guided", "shape_stage", 20, 7.5, "normal"),
+		"upsample": {"Trellis2UpsampleStage", map[string]any{"positive": link("shape_stage", 0), "negative": link("shape_stage", 1),
+			"shape_latent": link("shape_low", 0), "vae": link("shape_vae", 0), "target_resolution": 1024}},
+		"shape": sample("shape_guided", "upsample", 12, 7.5, "simple"),
+		"raw":   {"VaeDecodeShapeTrellis", map[string]any{"samples": link("shape", 0), "vae": link("shape_vae", 0)}},
+		"remesh": {"RemeshMesh", map[string]any{"mesh": link("raw", 0), "resolution": 768, "sign_mode": "solid", "sign_mode.fill": 20.0,
+			"sign_mode.qef": false, "band": 1.0, "project_back": 0.0, "fix_poles": false, "smooth_iters": 20,
+			"drop_small_components": 0.01, "precluster_max_verts": 20000000}},
+		"small":  {"DecimateMesh", map[string]any{"mesh": link("remesh", 0), "target_face_count": faces, "placement_mode": "midpoint"}},
+		"smooth": {"MeshSmoothNormals", map[string]any{"mesh": link("small", 0), "crease_angle": 180.0}},
+		"save":   {"SaveGLB", map[string]any{"mesh": link("smooth", 0), "filename_prefix": "fm/model"}},
+	}
+	guided(g, "structure_cfg_rescaled", 0.667, 0.7)
+	guided(g, "shape_guided", 0.769, 0.5)
+	if texture {
+		g["tex_vae"] = node{"VAELoader", map[string]any{"vae_name": "trellis_2_texture_vae_bf16.safetensors"}}
+		g["tex_stage"] = node{"Trellis2TextureStage", map[string]any{"positive": link("upsample", 0), "negative": link("upsample", 1), "shape_latent": link("shape", 0)}}
+		g["tex"] = sample("unet", "tex_stage", 12, 1.0, "normal")
+		g["colors"] = node{"VaeDecodeTextureTrellis", map[string]any{"samples": link("tex", 0), "vae": link("tex_vae", 0), "shape_subdivides": link("raw", 1)}}
+		g["uv"] = node{"UnwrapMesh", map[string]any{"mesh": link("smooth", 0), "segmenter": "pec", "resolution": 2048, "padding": 1, "weld_distance": 0.0002}}
+		g["bake"] = node{"BakeTextureFromVoxel", map[string]any{"mesh": link("uv", 0), "voxel_colors": link("colors", 0), "texture_size": 2048, "reference_mesh": link("raw", 0)}}
+		g["normals"] = node{"BakeNormalMapFromMesh", map[string]any{"low_poly": link("uv", 0), "high_poly": link("remesh", 0), "resolution": 2048, "cage_distance": 0.05, "ignore_backfaces": true}}
+		g["painted"] = node{"ApplyTextureToMesh", map[string]any{"mesh": link("uv", 0), "base_color": link("bake", 0),
+			"metallic": link("bake", 1), "roughness": link("bake", 2), "normal_map": link("normals", 0)}}
+		g["painted_smooth"] = node{"MeshSmoothNormals", map[string]any{"mesh": link("painted", 0), "crease_angle": 180.0}}
+		g["save"] = node{"SaveGLB", map[string]any{"mesh": link("painted_smooth", 0), "filename_prefix": "fm/model"}}
+	}
+	return json.MarshalIndent(g, "", " ")
 }
 
 // Video describes one Wan 2.2 image-to-video clip.
