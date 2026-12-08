@@ -2575,6 +2575,29 @@ busy_stream_snapshot_current() {  # <task> <observed snapshot>
   [ "$(( $(date +%s) - ts ))" -ge "$STREAM_SILENT_MAX_SECS" ]
 }
 
+# A worker that went quiet under its declared pause and is busy again has
+# resumed, so that pause must stop driving alarms even when the worker wrote no
+# later line. A quiet poll records which declaration was quiet; a later busy poll
+# of that same declaration appends a working: line under its key, which every
+# reader of the declared wait already honors. A pane busy since declaring never
+# records quiet, so a declared foreground wait keeps its pause.
+supersede_resumed_pause() {  # <task> <window-key> <quiet|busy>
+  local statusf="$STATE/$1.status" marker="$STATE/.paused-quiet-$2" last key
+  last=$(status_declared_wait_line "$statusf")
+  status_is_paused "$last" || return 0
+  if [ "$3" = quiet ]; then
+    printf '%s' "$last" > "$marker"
+    return 0
+  fi
+  [ "$(cat "$marker" 2>/dev/null || true)" = "$last" ] || return 0
+  key=$(_fm_decision_key "$last" '') || key=
+  fm_wake_status_append_self_announced "$STATE" "$statusf" \
+    "working${key:+ [key=$key]}: resumed after a declared pause (observed busy by supervision)"
+  [ "$?" -le 1 ] || return 0
+  rm -f "$marker"
+  triage_log "superseded declared pause (worker active again): $1"
+}
+
 # A declared wait no longer explains quiet when its run is parked at a human-owed
 # gate nobody has been told about, or when the run is terminal. Surface those
 # authoritative changes once per declaration and run, then use the same bounded
@@ -5040,10 +5063,18 @@ EOF
       # text, is a new event.
       [ ! -e "$STATE/.usage-limit-since-$key" ] || rm -f "$STATE/.usage-limit-since-$key" "$STATE/.usage-limit-resurfaced-$key"
     fi
+    # A mate is busy handling its own wakes while its external wait still holds,
+    # so only an ordinary worker's activity ends its pause.
+    if [ "$kind" != secondmate ] && [ -n "$task" ] && [ "$busy_now" -eq 0 ]; then
+      supersede_resumed_pause "$task" "$key" busy
+    fi
     if [ "$h" = "$prev" ]; then
       n=$(( $(cat "$cf" 2>/dev/null || echo 0) + 1 ))
       echo "$n" > "$cf"
       if [ "$n" -ge 2 ] && [ "$busy_now" -ne 0 ]; then
+        if [ "$kind" != secondmate ] && [ -n "$task" ]; then
+          supersede_resumed_pause "$task" "$key" quiet
+        fi
         # The pane is idle/stale at hash $h. Triage decides whether this wakes
         # firstmate. Detection itself is unchanged from above.
         if [ "$kind" = secondmate ]; then

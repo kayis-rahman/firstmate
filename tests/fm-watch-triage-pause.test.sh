@@ -2145,6 +2145,42 @@ test_superseded_wait_check_skips_away_mode() {
   pass "with the away-mode flag present an armed busy paused worker at a human gate behaves exactly as with the flag absent: no superseded wake and no crew-state read"
 }
 
+# A worker that went quiet under its declared pause and is then observed busy has
+# resumed: the old pause must not drive any later alarm, even with no new status
+# line of its own. A busy pane that never went quiet under the declaration is
+# still the declared foreground wait, and keeps it.
+test_resumed_worker_supersedes_its_declared_pause() {
+  local dir state key crew='state: unknown · source: none · no current-state source available'
+  local declared="paused [key=ci] [at=$(( $(date +%s) - 3600 ))]: waiting for CI"
+  dir=$(make_superseded_pause_case resumed-foreground "$declared"); state="$dir/state"
+  superseded_pause_round "$dir" "$crew" absorb recent \
+    || fail "a busy declared foreground wait woke: $(cat "$dir/watch.out")"
+  [ "$(status_declared_wait_line "$state/paused.status")" = "$declared" ] \
+    || fail "a worker busy since declaring its wait lost the pause"
+
+  dir=$(make_superseded_pause_case resumed-active "$declared"); state="$dir/state"
+  # An already-stable pane, so this round observes the worker quiet.
+  key=$(watch_window_key test:fm-superseded)
+  printf '%s' "$(hash_text 'idle at declared wait')" > "$state/.hash-$key"
+  printf '1\n' > "$state/.count-$key"
+  superseded_pause_round "$dir" "$crew" absorb || fail "the quiet declared wait woke early: $(cat "$dir/watch.out")"
+  superseded_pause_round "$dir" "$crew" absorb recent \
+    || fail "the resumed worker woke: $(cat "$dir/watch.out")"
+  [ -z "$(status_declared_wait_line "$state/paused.status")" ] \
+    || fail "observed activity left the old pause declared: $(cat "$state/paused.status")"
+  grep -q '^working \[key=ci\]' "$state/paused.status" || fail "the supersession was not recorded under the pause's key"
+
+  # Quiet again, with the old pause's recheck long due: no alarm may cite it.
+  set_mtime "$(( $(date +%s) - 3600 ))" "$state/paused.status"
+  printf '%s' "$(seen_sig "$state/paused.status")" > "$state/.seen-paused_status"
+  printf 'quiet again\n' > "$dir/pane.txt"
+  : > "$dir/watch.out"
+  superseded_pause_round "$dir" "$crew" exit || fail "a stopped worker with a superseded pause did not surface as stale"
+  ! grep -q 'paused\|awaiting external' "$dir/watch.out" \
+    || fail "the old pause still drove a stale alarm: $(cat "$dir/watch.out")"
+  pass "observed activity after a quiet declared pause supersedes it"
+}
+
 if [ -n "${FM_TEST_ONLY:-}" ]; then
   "$FM_TEST_ONLY"
   exit 0
@@ -2152,6 +2188,7 @@ fi
 
 fm_test_run \
   test_required_captain_hold_tests_fail_without_tasks_axi \
+  test_resumed_worker_supersedes_its_declared_pause \
   test_nonterminal_stale_not_working_surfaced \
   test_nonterminal_stale_paused_absorbed_then_resurfaced \
   test_declared_wait_surfaces_superseding_state \
