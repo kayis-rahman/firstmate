@@ -1,0 +1,2 @@
+ok - merged PR with identical touched files on main is torn down although main moved on
+ok - a differing, locally deleted-but-present, or uncommitted touched file still refuses
