@@ -412,7 +412,7 @@ test_sweep_undeterminable_lane_capacity_still_orphans() {
 # line was seen by the per-poll scan and classified by the heartbeat backstop.
 # Record that through the watcher's own bookkeeping so only the sweep can wake.
 settle_status_history() {  # <home>
-  local home=$1 f
+  local home=$1 f w
   for f in "$home/state"/*.status; do
     [ -e "$f" ] && prime_status_seen "$home/state" "$f"
   done
@@ -422,6 +422,14 @@ settle_status_history() {  # <home>
     . "$WATCH"
     heartbeat_scan_finds_actionable || :
     mark_all_captain_relevant_surfaced
+    # This fork's watcher also wakes once per task whose recorded endpoint is
+    # gone. The fixture workers are dead by design, so record that wake as
+    # already raised and leave only the sweep able to wake.
+    for f in "$home/state"/*.meta; do
+      [ -e "$f" ] || continue
+      w=$(sed -n 's/^window=//p' "$f" | head -n 1)
+      [ -z "$w" ] || : > "$home/state/.endpoint-gone-wake-$(window_key "$w")"
+    done
   ) >/dev/null 2>&1 || fail "could not record the status history as surfaced"
 }
 
