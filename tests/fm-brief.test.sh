@@ -217,6 +217,9 @@ test_ship_modes_generate_clean_briefs() {
     # shellcheck disable=SC2016 # Match literal generated brief text.
     assert_grep 'For local image generation, use `bin/fm-image-gen.sh` instead of invoking an image engine directly.' "$brief" \
       "$id: brief missing the local image-generation wrapper rule"
+    # shellcheck disable=SC2016 # Match literal generated brief text.
+    assert_grep 'wrap it as `bin/fm-heavy-slot.sh run <kind> -- <command>`' "$brief" \
+      "$id: brief missing the shared heavy-slot rule"
     assert_grep "mid-task \`working:\` line (including setup complete) is nonterminal" "$brief" \
       "$id: brief missing nonterminal working:/setup-complete gate protection"
     assert_no_grep "EOF" "$brief" "$id: brief leaked a heredoc EOF marker (unterminated heredoc)"

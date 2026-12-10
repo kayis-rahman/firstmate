@@ -700,6 +700,9 @@ TASK_SECTION=${TASK_SECTION%$'\n'}
 # shellcheck disable=SC2016 # Backticks are literal generated brief text.
 IMAGE_GEN_RULE='For local image generation, use `bin/fm-image-gen.sh` instead of invoking an image engine directly.'
 
+# shellcheck disable=SC2016 # Backticks are literal generated brief text.
+HEAVY_SLOT_RULE='Before any heavy local job (Godot, xcodebuild, an emulator or simulator, gradle, remotion), wrap it as `bin/fm-heavy-slot.sh run <kind> -- <command>` so the fleet runs one at a time in arrival order; do not write your own wait-slot script or process-regex check. `bin/fm-heavy-slot.sh status` shows who holds the slot.'
+
 # One shared string keeps the ship and scout infrastructure rule identical.
 # Rule 2 governs file edits, so it does not prohibit pool administration.
 # The secondmate charter deliberately omits this rule because a secondmate
@@ -786,6 +789,7 @@ The report is the only thing that survives, so anything worth keeping must be in
 
 # Rules
 $IMAGE_GEN_RULE
+$HEAVY_SLOT_RULE
 1. Never push to any remote and never open a PR.
 2. Stay inside this worktree; outside it, write only the report and status file below, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done.
 3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
@@ -867,6 +871,7 @@ If the top-level path is the primary checkout or not the worktree you were launc
 
 # Rules
 $IMAGE_GEN_RULE
+$HEAVY_SLOT_RULE
 $RULE1
 2. Keep project edits inside this worktree; keep proof and scratch output outside it, under \`$DATA/$ID/\` or a temporary directory.
    Outside the worktree, write only that task material and the status and steering-inbox records authorized below.

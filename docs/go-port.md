@@ -198,6 +198,7 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-hook-host-lib.sh | 36 | sourced | library | shell |
 | bin/fm-host-mirror.sh | 334 | executed | helper | shell |
 | bin/fm-housekeeping.sh | 247 | executed | helper | shell |
+| bin/fm-heavy-slot.sh | 35 | executed | helper | direct-go (new, builds bin/go-pilot/heavy-slot on first use) |
 | bin/fm-image-gen.sh | 5 | executed | helper | direct-go (pre-existing) |
 | bin/fm-inactive-reconcile.sh | 871 | executed | helper | shell |
 | bin/fm-inbox.sh | 1197 | executed | later-ops | shell |

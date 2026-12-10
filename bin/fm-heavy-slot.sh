@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Fleet-wide heavy-job slot lock (Godot, xcodebuild, emulator, gradle, remotion).
+#
+#   fm-heavy-slot.sh run <kind> [--timeout D] -- <command> [args...]   (preferred)
+#   fm-heavy-slot.sh acquire <kind> [--timeout D] [--pid N]            prints a release token
+#   fm-heavy-slot.sh release [<token> | --pid N]
+#   fm-heavy-slot.sh status
+#
+# One machine-wide FIFO queue: waiters are served in arrival order, and a holder
+# or waiter whose process died is dropped automatically. Exit 75 on --timeout.
+# Env: FM_HEAVY_SLOT_DIR (default ~/.cache/firstmate/heavy-slot),
+# FM_HEAVY_SLOT_CAPACITY (default 1). The logic is Go (go/internal/heavyslot);
+# this entry point builds bin/go-pilot/heavy-slot on first use or after a
+# source change, then execs it.
+set -eu
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+CODE_ROOT=${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}
+BIN="$SCRIPT_DIR/go-pilot/heavy-slot"
+SRC_CMD="$CODE_ROOT/go/cmd/fm-heavy-slot"
+SRC_LIB="$CODE_ROOT/go/internal/heavyslot"
+
+stale() {
+  [ ! -x "$BIN" ] && return 0
+  [ -d "$SRC_CMD" ] || return 1
+  [ -n "$(find "$SRC_CMD" "$SRC_LIB" -name '*.go' -newer "$BIN" -print -quit 2>/dev/null)" ]
+}
+
+if stale; then
+  command -v go >/dev/null 2>&1 || { echo "fm-heavy-slot: go toolchain missing and $BIN not built" >&2; exit 127; }
+  mkdir -p "$SCRIPT_DIR/go-pilot"
+  tmp="$BIN.$$"
+  ( cd "$CODE_ROOT/go" && go build -o "$tmp" ./cmd/fm-heavy-slot ) >&2 || { rm -f "$tmp"; exit 1; }
+  mv -f "$tmp" "$BIN"
+fi
+exec "$BIN" "$@"
