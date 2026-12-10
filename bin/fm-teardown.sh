@@ -63,7 +63,15 @@
 # cherry, and merge-tree containment each fail to prove content landed without also
 # accepting unlanded edits to the same paths. Teardown still accepts a merged PR
 # whose head contains the current local work (ancestor or whitespace-exact patch ids),
-# or a clean content-in-default tree match. Anything else refuses.
+# or a clean content-in-default tree match. For a merged PR it also accepts an
+# identical-content proof: every path touched by the local commits not on any remote
+# (both sides of a rename, deletions included) has the same tree entry at HEAD as on
+# the refreshed default branch, a locally deleted path being absent there too. That is
+# safe because the only content the commits could add is in those paths, and an
+# identical entry means the default branch already holds it; a path-set match alone
+# stays unsafe. Any differing path, unreadable object, git error, or unmerged PR
+# refuses, and uncommitted or untracked work is checked separately as always.
+# Anything else refuses.
 # The PR itself is resolved from the task's recorded pr= when present, or - when
 # no pr= was ever recorded (e.g. a yolo-authorized merge on a repo with no PR CI,
 # where the usual "checks green" fm-pr-check.sh trigger never fires) - by looking
@@ -1750,6 +1758,7 @@ gitlab_mr_landing_opted_in() {
   [ -e "$CONFIG/park-on-review" ] || [ -e "$CONFIG/auto-land" ]
 }
 
+PR_MERGED_SEEN=0
 pr_is_merged() {
   local branch=$1 target view state remainder head resolved_url current landed=0
   if [ -n "$PR_URL" ]; then
@@ -1784,6 +1793,7 @@ pr_is_merged() {
     esac
   fi
   [ -n "$head" ] || return 1
+  PR_MERGED_SEEN=1
   ensure_commit_object "$target" "$head" || return 1
   current=$(git -C "$WT" rev-parse --verify HEAD 2>/dev/null) || return 1
   if git -C "$WT" merge-base --is-ancestor "$current" "$head" 2>/dev/null; then
@@ -1811,6 +1821,7 @@ pr_is_merged() {
 content_in_default() {
   local name=${BASE_BRANCH:-} ref default_tree merged_tree merge_status
   CONTENT_LANDED_PROOF_ERROR=
+  CONTENT_DEFAULT_REF=
   [ -n "$name" ] || name=$(default_branch) || return 1
   if git -C "$WT" remote get-url origin >/dev/null 2>&1; then
     git -C "$WT" fetch --quiet origin "+refs/heads/$name:refs/remotes/origin/$name" >/dev/null 2>&1 || return 1
@@ -1822,6 +1833,7 @@ content_in_default() {
   fi
   default_tree=$(git -C "$WT" rev-parse --quiet --verify "$ref^{tree}" 2>/dev/null) || return 1
   [ -n "$default_tree" ] || return 1
+  CONTENT_DEFAULT_REF=$ref
   merged_tree=$(git -C "$WT" merge-tree --write-tree "$ref" HEAD 2>/dev/null) || {
     merge_status=$?
     case "$merge_status" in
@@ -1835,6 +1847,36 @@ content_in_default() {
   [ "$merged_tree" = "$default_tree" ]
 }
 
+# Identical-content proof for a merged PR whose head does not contain the local
+# commits (a pipeline rebase plus later merges to the default branch defeat both
+# other proofs). Takes every path touched by the local commits not reachable from
+# any remote (renames split into both sides, so each side is checked) and accepts
+# only when each path's tree entry (mode, type, object) at HEAD equals the one on
+# the refreshed default ref, a path absent at HEAD being absent there too. Then
+# nothing in those commits differs from the default branch. Any differing path,
+# unreadable object, or git error returns non-zero. Needs a merged PR and the ref
+# content_in_default just resolved and fetched.
+touched_paths_match_default() {
+  local ref=$CONTENT_DEFAULT_REF path here there count=0 status=0
+  [ "$PR_MERGED_SEEN" = 1 ] && [ -n "$ref" ] || return 1
+  git -C "$WT" rev-parse --quiet --verify "$ref^{tree}" >/dev/null 2>&1 || return 1
+  local paths
+  paths=$(mktemp) || return 1
+  if ! git -C "$WT" log -m --no-renames --name-only -z --format= HEAD --not --exclude='no-mistakes/*' --remotes -- >"$paths" 2>/dev/null; then
+    rm -f "$paths"
+    return 1
+  fi
+  while IFS= read -r -d '' -u 3 path; do
+    [ -n "$path" ] || continue
+    count=$((count + 1))
+    here=$(git -C "$WT" --literal-pathspecs ls-tree -z HEAD -- "$path" 2>/dev/null | tr '\0' '\n') || { status=1; break; }
+    there=$(git -C "$WT" --literal-pathspecs ls-tree -z "$ref" -- "$path" 2>/dev/null | tr '\0' '\n') || { status=1; break; }
+    [ "$here" = "$there" ] || { status=1; break; }
+  done 3<"$paths"
+  rm -f "$paths"
+  [ "$status" = 0 ] && [ "$count" -gt 0 ]
+}
+
 # Has the worktree's committed work actually LANDED, though its commits are not
 # reachable from any remote-tracking branch? True when a merged PR proves the
 # current local work is contained in the PR head, OR the content is already in the
@@ -1842,8 +1884,10 @@ content_in_default() {
 # when neither proof establishes that the work landed.
 work_is_landed() {
   local branch=$1
+  PR_MERGED_SEEN=0
   pr_is_merged "$branch" && return 0
-  content_in_default
+  content_in_default && return 0
+  touched_paths_match_default
 }
 
 # The completion links this teardown already holds locally. A retained scout

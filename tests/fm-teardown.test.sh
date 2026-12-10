@@ -39,6 +39,8 @@
 #   (p) fm-pr-check when local HEAD lags                        -> record remote PR head
 #   (q) no-mistakes + NO pr= recorded, PR discovered by branch  -> ALLOW  (yolo/no-CI merge)
 #   (q2) no-mistakes + squash-merged, local followed pipeline rebase -> ALLOW
+#   (q2b) merged PR, pipeline rewrote branch, touched files identical on main -> ALLOW
+#   (q2c) same, one touched file differs / deleted file present / dirty -> REFUSE
 #   (q3) no-mistakes + squash-merged, same file, different content   -> REFUSE
 #   (q4) no-mistakes + squash-merged rebased local plus extra commit -> REFUSE
 #   (q5) gh down + squash-merged stale local, content not in default -> REFUSE
@@ -1437,6 +1439,91 @@ test_squash_merged_rebased_branch_allows() {
   expect_code 0 "$rc" "squash-rebased: teardown should succeed when the worktree followed the pipeline rebase"$'\n'"$(cat "$case_dir/stderr")"
   ! grep -q REFUSED "$case_dir/stderr" || fail "squash-rebased: teardown printed a REFUSED line"
   pass "squash-merged task whose local branch followed the pipeline rebase is torn down"
+}
+
+# A pipeline-rewritten branch whose merged PR head does not contain the local
+# commits, with main moved on in a way that makes the whole-tree content check
+# conflict: the local branch carries side.txt from a commit that lives on a fork
+# branch (so it is not "unpushed") while main later edited side.txt differently.
+# The unpushed commit touches only feature.txt (and deletes gone.txt in the
+# deleted mode). The squash on main holds feature.txt=hello.
+# mode: identical | differs | deleted | dirty
+# Echoes nothing; leaves the case ready to run teardown.
+setup_touched_paths_history() {
+  local case_dir=$1 mode=$2 tmp pr_head
+  tmp="$case_dir/_base"
+  git clone -q "$case_dir/origin.git" "$tmp"
+  printf '%s\n' keep > "$tmp/gone.txt"
+  git -C "$tmp" add -- gone.txt
+  git -C "$tmp" -c user.email=t@t -c user.name=t commit -q -m "base gone"
+  git -C "$tmp" push -q origin main
+  rm -rf "$tmp"
+  git -C "$case_dir/wt" fetch -q origin
+  git -C "$case_dir/wt" reset -q --hard origin/main
+
+  wt_commit_file "$case_dir" side.txt local-side "side work"
+  git init -q --bare "$case_dir/fork.git"
+  git -C "$case_dir/project" remote add fork "$case_dir/fork.git"
+  git -C "$case_dir/wt" push -q fork HEAD:refs/heads/side
+  git -C "$case_dir/project" fetch -q fork
+  case "$mode" in
+    differs) wt_commit_file "$case_dir" feature.txt local-only-edit "add feature" ;;
+    deleted)
+      wt_commit_file "$case_dir" feature.txt hello "add feature"
+      git -C "$case_dir/wt" rm -q -- gone.txt
+      git -C "$case_dir/wt" -c user.email=t@t -c user.name=t commit -q -m "drop gone"
+      ;;
+    *) wt_commit_file "$case_dir" feature.txt hello "add feature" ;;
+  esac
+
+  tmp="$case_dir/_land"
+  git clone -q "$case_dir/origin.git" "$tmp"
+  printf '%s\n' hello > "$tmp/feature.txt"
+  printf '%s\n' main-side > "$tmp/side.txt"
+  git -C "$tmp" add -- feature.txt side.txt
+  git -C "$tmp" -c user.email=t@t -c user.name=t commit -q -m "feat: squash (#7)"
+  git -C "$tmp" push -q origin main
+  rm -rf "$tmp"
+  git -C "$case_dir/project" fetch -q origin
+  git -C "$case_dir/wt" fetch -q origin
+  pr_head=$(printf '%s\n' "pipeline rewrite" | git -C "$case_dir/wt" commit-tree "origin/main^{tree}")
+  printf '%s\n' \
+    'pr=https://github.com/example/repo/pull/7' \
+    "pr_head=$pr_head" >> "$case_dir/state/task-x1.meta"
+  add_gh_pr_merged_for_head "$case_dir" "$pr_head"
+  [ "$mode" != dirty ] || printf 'unsaved\n' > "$case_dir/wt/unsaved.txt"
+}
+
+test_touched_paths_matching_default_allows() {
+  local case_dir rc
+  case_dir=$(make_case touched-identical)
+  write_meta "$case_dir" no-mistakes ship
+  setup_touched_paths_history "$case_dir" identical
+  set +e
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "touched-identical: teardown should accept identical touched paths"$'\n'"$(cat "$case_dir/stderr")"
+  ! grep -q REFUSED "$case_dir/stderr" || fail "touched-identical: teardown printed a REFUSED line"
+  pass "merged PR with identical touched files on main is torn down although main moved on"
+}
+
+test_touched_paths_differing_from_default_refuses() {
+  local case_dir rc local_head mode
+  for mode in differs deleted dirty; do
+    case_dir=$(make_case "touched-$mode")
+    write_meta "$case_dir" no-mistakes ship
+    setup_touched_paths_history "$case_dir" "$mode"
+    local_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    set +e
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    expect_code 1 "$rc" "touched-$mode: teardown must refuse"$'\n'"$(cat "$case_dir/stderr")"
+    grep -q REFUSED "$case_dir/stderr" || fail "touched-$mode: no REFUSED line"
+    assert_refusal_retained_task_state "$case_dir" "touched-$mode" "$local_head"
+  done
+  pass "a differing, locally deleted-but-present, or uncommitted touched file still refuses"
 }
 
 # Override tea to answer one login for git.example.org and a pull request
@@ -6781,6 +6868,8 @@ test_squash_merged_pr_allows_replayed_unpushed_patch
 test_merged_pr_patch_matching_preserves_indentation
 test_merged_pr_with_later_local_commit_refuses
 test_squash_merged_rebased_branch_allows
+test_touched_paths_matching_default_allows
+test_touched_paths_differing_from_default_refuses
 test_squash_merged_forgejo_pr_allows_when_main_moved_on
 test_squash_merged_gitlab_mr_allows_when_main_moved_on
 test_squash_merged_same_file_different_content_refuses
