@@ -94,18 +94,23 @@ Known differences from the shell path:
 ## Upstream sync check
 
 The 2026-12-04 merge of upstream/main changed no shell script that has a Go port: of the ported and Go-routed scripts, only the comment in `bin/fm-env-lib.sh` differs from upstream, and `go/internal/envx` has no key list to update. The pane-park Go code calls `bin/fm-park.sh` only through `lease`, `triggers` and `resume`, whose contracts are unchanged. Scripts added by upstream appear below as shell.
+The 2026-12-10 merge of upstream/main changed `bin/fm-control.sh`, `bin/fm-spawn.sh`, `bin/fm-watch.sh` and `bin/fm-wake-lib.sh`, the only changed scripts a Go package touches, and none of the entry points Go uses changed: `go/internal/hygiene` still calls only `fm_wake_append check disk-low`, `go/internal/panepark` still calls only `fm-control.sh <id> relaunch --note-file`, and `fm-claude-account-choice` is still invoked from `fm-spawn.sh` with the same arguments, so no Go change was needed.
+Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go twin; the local `pig` harness entries were kept alongside it in every harness list.
 
 ## `bin/` script inventory
 
 | script | lines | executed or sourced | phase | Go status |
 | --- | --- | --- | --- | --- |
-| bin/fm-account-quota-lib.sh | 121 | sourced | library | shell |
+| bin/fm-abacusai-exec.sh | 47 | executed | helper | shell |
+| bin/fm-abacusai-lib.sh | 239 | sourced | library | shell |
+| bin/fm-account-quota-lib.sh | 120 | sourced | library | shell |
 | bin/fm-afk-contract.sh | 710 | executed | core-lifecycle | shell |
 | bin/fm-afk-launch.sh | 1020 | executed | core-lifecycle | shell |
 | bin/fm-afk-return.sh | 936 | executed | core-lifecycle | shell |
 | bin/fm-afk-start.sh | 181 | executed | core-lifecycle | shell |
-| bin/fm-agent-process-lib.sh | 134 | sourced | library | shell |
+| bin/fm-agent-process-lib.sh | 138 | sourced | library | shell |
 | bin/fm-agy-account-quota.sh | 68 | executed | helper | shell |
+| bin/fm-agy-process-lib.sh | 32 | sourced | library | shell |
 | bin/fm-agy-rewake.sh | 393 | executed | helper | shell |
 | bin/fm-agy-rules.sh | 73 | executed | helper | shell |
 | bin/fm-agy-trust.sh | 241 | executed | helper | shell |
@@ -113,7 +118,7 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-arm-pretool-check.sh | 219 | executed | helper | shell |
 | bin/fm-ask-freshness.sh | 319 | executed | helper | shell |
 | bin/fm-backend-hometag-lib.sh | 53 | sourced | library | shell |
-| bin/fm-backend.sh | 1990 | executed | core-lifecycle | shell |
+| bin/fm-backend.sh | 1984 | executed | core-lifecycle | shell |
 | bin/fm-backlog-handoff.sh | 1100 | executed | helper | shell |
 | bin/fm-backlog-receive.sh | 188 | executed | helper | shell |
 | bin/fm-backlog-transition-lib.sh | 1239 | sourced | library | shell |
@@ -124,44 +129,44 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-branch-prompt.sh | 201 | executed | helper | shell |
 | bin/fm-branch-report.sh | 160 | executed | helper | shell |
 | bin/fm-brief-heading-lib.sh | 95 | sourced | library | shell |
-| bin/fm-brief.sh | 916 | executed | core-lifecycle | shell |
+| bin/fm-brief.sh | 933 | executed | core-lifecycle | shell |
 | bin/fm-browser-booking.sh | 271 | executed | helper | shell |
-| bin/fm-busy-event.sh | 422 | executed | helper | shell |
-| bin/fm-busy-lib.sh | 1374 | sourced | library | shell |
+| bin/fm-busy-event.sh | 438 | executed | helper | shell |
+| bin/fm-busy-lib.sh | 1383 | sourced | library | shell |
 | bin/fm-capacity.sh | 1412 | executed | helper | shell |
 | bin/fm-captain-hold.sh | 2493 | executed | later-ops | shell |
-| bin/fm-cd-pretool-check.sh | 208 | executed | helper | shell |
+| bin/fm-cd-pretool-check.sh | 236 | executed | helper | shell |
 | bin/fm-check-lib.sh | 74 | sourced | library | shell |
 | bin/fm-check-register.sh | 42 | executed | helper | shell |
 | bin/fm-check-unregister.sh | 52 | executed | helper | shell |
 | bin/fm-ci-budget-warn.sh | 140 | executed | helper | shell |
-| bin/fm-classify-lib.sh | 3307 | sourced | library | shell |
+| bin/fm-classify-lib.sh | 3312 | sourced | library | shell |
 | bin/fm-claude-account-quota.sh | 52 | executed | helper | shell |
-| bin/fm-claude-stop-autoarm.sh | 810 | executed | later-ops | shell |
+| bin/fm-claude-stop-autoarm.sh | 822 | executed | later-ops | shell |
 | bin/fm-claude-trust.sh | 638 | executed | helper | shell |
 | bin/fm-colab-gpu.sh | 7 | executed | helper | direct-go |
 | bin/fm-codex-account-quota.sh | 51 | executed | helper | shell |
 | bin/fm-codex-stop-park.sh | 347 | executed | later-ops | shell |
-| bin/fm-composer-lib.sh | 2696 | sourced | library | shell |
+| bin/fm-composer-lib.sh | 2714 | sourced | library | shell |
 | bin/fm-config-inherit-lib.sh | 1468 | sourced | library | shell |
 | bin/fm-config-push.sh | 264 | executed | helper | shell |
-| bin/fm-contributions.sh | 936 | executed | helper | shell |
-| bin/fm-control-lib.sh | 649 | sourced | library | shell |
-| bin/fm-control.sh | 1371 | executed | core-lifecycle | shell |
+| bin/fm-contributions.sh | 1050 | executed | helper | shell |
+| bin/fm-control-lib.sh | 705 | sourced | library | shell |
+| bin/fm-control.sh | 1454 | executed | core-lifecycle | shell |
 | bin/fm-cortex-plugin.sh | 66 | executed | later-ops | shell |
 | bin/fm-credential-source-lib.sh | 139 | sourced | library | shell |
 | bin/fm-crew-state.sh | 1715 | executed | later-ops | shell |
 | bin/fm-cursor-lib.sh | 293 | sourced | library | shell |
-| bin/fm-decision-api.sh | 212 | executed | helper | shell |
+| bin/fm-decision-api.sh | 216 | executed | helper | shell |
 | bin/fm-decision-hold.sh | 232 | executed | helper | shell |
 | bin/fm-devin-config.sh | 59 | executed | helper | shell |
 | bin/fm-discord-front-desk-gate.sh | 38 | executed | helper | ported (full parity) |
 | bin/fm-discord-poll.sh | 38 | executed | helper | shell |
-| bin/fm-disk-limits-lib.sh | 25 | sourced | library | shell |
+| bin/fm-disk-limits-lib.sh | 32 | sourced | library | shell |
 | bin/fm-deskpad-guard.sh | 109 | executed | helper | shell wrapper over Go core `go/cmd/fm-deskpad-guard` |
-| bin/fm-dispatch-resolve.sh | 796 | executed | helper | shell |
+| bin/fm-dispatch-resolve.sh | 799 | executed | helper | shell |
 | bin/fm-doc-audience-check.sh | 269 | executed | helper | shell |
-| bin/fm-dod-lib.sh | 1282 | sourced | library | shell |
+| bin/fm-dod-lib.sh | 1292 | sourced | library | shell |
 | bin/fm-ensure-agents-md.sh | 269 | executed | helper | shell |
 | bin/fm-env-cause.sh | 107 | executed | helper | ported (full parity) |
 | bin/fm-env-lib.sh | 33 | sourced | library | pilot-only (sourced lib, not routed) |
@@ -171,7 +176,7 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-ff-lib.sh | 594 | sourced | library | shell |
 | bin/fm-fleet-ledger.sh | 234 | executed | later-ops | shell |
 | bin/fm-fleet-snapshot.sh | 2119 | executed | later-ops | shell |
-| bin/fm-fleet-sync.sh | 465 | executed | later-ops | shell |
+| bin/fm-fleet-sync.sh | 585 | executed | later-ops | shell |
 | bin/fm-fleet-ui.sh | 2424 | executed | later-ops | shell |
 | bin/fm-fleet-view.sh | 96 | executed | later-ops | shell |
 | bin/fm-forge-detect.sh | 83 | executed | helper | ported (full parity) |
@@ -181,10 +186,10 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-git-strip-ai-trailers.sh | 386 | executed | helper | shell |
 | bin/fm-go-pilot-build.sh | 14 | executed | helper | shell |
 | bin/fm-go-pilot.sh | 51 | executed | helper | shell |
-| bin/fm-guard.sh | 306 | executed | helper | shell |
-| bin/fm-harness.sh | 727 | executed | helper | shell |
+| bin/fm-guard.sh | 327 | executed | helper | shell |
+| bin/fm-harness.sh | 747 | executed | helper | shell |
 | bin/fm-hc-ci-cleanup.sh | 178 | executed | helper | shell |
-| bin/fm-hc-lab.sh | 419 | executed | helper | shell |
+| bin/fm-hc-lab.sh | 552 | executed | helper | shell |
 | bin/fm-herdr-ci-cleanup.sh | 115 | executed | helper | shell |
 | bin/fm-herdr-groups.sh | 540 | executed | helper | shell |
 | bin/fm-herdr-lab.sh | 689 | executed | helper | shell |
@@ -209,7 +214,7 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-install-treehouse.sh | 95 | executed | helper | shell |
 | bin/fm-jev-mem-guard.sh | 7 | executed | helper | shell |
 | bin/fm-jev-monitor-lib.sh | 565 | sourced | library | shell |
-| bin/fm-jev-report.sh | 67 | executed | helper | shell |
+| bin/fm-jev-report.sh | 85 | executed | helper | shell |
 | bin/fm-kimi-trust-lib.sh | 89 | sourced | library | shell |
 | bin/fm-kimi-turnend-hook.sh | 276 | executed | later-ops | shell |
 | bin/fm-lab-home.sh | 110 | executed | helper | shell |
@@ -232,13 +237,13 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-mail.sh | 650 | executed | later-ops | shell |
 | bin/fm-marker-lib.sh | 12 | sourced | library | shell |
 | bin/fm-merge-authority-lib.sh | 192 | sourced | library | shell |
-| bin/fm-merge-local.sh | 208 | executed | helper | shell |
+| bin/fm-merge-local.sh | 237 | executed | helper | shell |
 | bin/fm-merge-outcome-lib.sh | 115 | sourced | library | shell |
 | bin/fm-model-preflight.sh | 158 | executed | helper | ported (full parity) |
 | bin/fm-nm-run-lib.sh | 716 | sourced | library | shell |
 | bin/fm-omp-process-lib.sh | 36 | sourced | library | shell |
 | bin/fm-omp-profile-lib.sh | 81 | sourced | library | shell |
-| bin/fm-on.sh | 134 | executed | helper | shell |
+| bin/fm-on.sh | 133 | executed | helper | shell |
 | bin/fm-operational-input.sh | 435 | executed | helper | shell |
 | bin/fm-osc7501.sh | 640 | executed | helper | shell |
 | bin/fm-pane-park.sh | 125 | executed | later-ops | direct-go (glue only) |
@@ -252,7 +257,7 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-pr-check.sh | 690 | executed | later-ops | shell |
 | bin/fm-pr-follow.sh | 266 | executed | helper | shell |
 | bin/fm-pr-health.sh | 626 | executed | later-ops | shell |
-| bin/fm-pr-lib.sh | 1952 | sourced | library | shell |
+| bin/fm-pr-lib.sh | 1956 | sourced | library | shell |
 | bin/fm-pr-merge.sh | 1971 | executed | later-ops | shell |
 | bin/fm-pr-poll.sh | 573 | executed | later-ops | shell |
 | bin/fm-pr-reviewers.sh | 105 | executed | later-ops | shell |
@@ -265,10 +270,11 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-procevent-remote-reply.sh | 884 | executed | later-ops | shell |
 | bin/fm-procevent-when.sh | 638 | executed | later-ops | shell |
 | bin/fm-procevent.sh | 2656 | executed | later-ops | shell |
+| bin/fm-progress-sweep.sh | 339 | executed | helper | shell |
 | bin/fm-project-capacity-lib.sh | 229 | sourced | library | shell |
 | bin/fm-project-mode.sh | 333 | executed | helper | ported (full parity) |
 | bin/fm-project-origin-lib.sh | 180 | sourced | library | shell |
-| bin/fm-promote.sh | 543 | executed | later-ops | shell |
+| bin/fm-promote.sh | 544 | executed | later-ops | shell |
 | bin/fm-public-followup-collect.sh | 125 | executed | later-ops | shell |
 | bin/fm-public-followup-emit.sh | 419 | executed | later-ops | shell |
 | bin/fm-public-followup-lib.sh | 599 | sourced | library | shell |
@@ -280,7 +286,7 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-record-hygiene-lib.sh | 117 | sourced | library | shell |
 | bin/fm-remote-delta-read.sh | 231 | executed | later-ops | shell |
 | bin/fm-remote-doctor.sh | 1447 | executed | later-ops | shell |
-| bin/fm-remote-entrypoint.sh | 193 | executed | later-ops | shell |
+| bin/fm-remote-entrypoint.sh | 192 | executed | later-ops | shell |
 | bin/fm-remote-file.sh | 234 | executed | later-ops | shell |
 | bin/fm-remote-herdr-guard.sh | 135 | executed | later-ops | shell |
 | bin/fm-remote-herdr-identity-lib.sh | 114 | sourced | library | shell |
@@ -296,12 +302,12 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-remote-secondmate-control.sh | 575 | executed | core-lifecycle | shell |
 | bin/fm-remote-secondmate-relaunch.sh | 96 | executed | later-ops | shell |
 | bin/fm-review-check.sh | 126 | executed | helper | shell |
-| bin/fm-review-diff.sh | 245 | executed | helper | shell |
+| bin/fm-review-diff.sh | 250 | executed | helper | shell |
 | bin/fm-rex-marks.sh | 493 | executed | later-ops | shell |
 | bin/fm-role-lib.sh | 544 | sourced | library | shell |
 | bin/fm-role.sh | 82 | executed | helper | shell |
 | bin/fm-secondmate-charter-lib.sh | 44 | sourced | library | shell |
-| bin/fm-secondmate-liveness-lib.sh | 433 | sourced | library | shell |
+| bin/fm-secondmate-liveness-lib.sh | 432 | sourced | library | shell |
 | bin/fm-secondmate-nudge-lib.sh | 116 | sourced | library | shell |
 | bin/fm-secondmate-parent-lib.sh | 70 | sourced | library | shell |
 | bin/fm-secondmate-reconcile.sh | 588 | executed | later-ops | shell |
@@ -310,26 +316,26 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-secondmate-restart-lib.sh | 105 | sourced | library | shell |
 | bin/fm-secondmate-restart.sh | 396 | executed | later-ops | shell |
 | bin/fm-send.sh | 1475 | executed | core-lifecycle | shell |
-| bin/fm-session-lock-lib.sh | 1076 | sourced | library | shell |
+| bin/fm-session-lock-lib.sh | 1148 | sourced | library | shell |
 | bin/fm-session-start.sh | 1180 | executed | later-ops | shell |
 | bin/fm-sessionstart-agy.sh | 48 | executed | later-ops | shell |
 | bin/fm-sessionstart-cursor.sh | 40 | executed | later-ops | shell |
 | bin/fm-sessionstart-nudge.sh | 57 | executed | later-ops | shell |
 | bin/fm-sessionstart-run.sh | 155 | executed | later-ops | shell |
 | bin/fm-slot-claim-lib.sh | 169 | sourced | library | shell |
-| bin/fm-spawn.sh | 8763 | executed | core-lifecycle | shell |
+| bin/fm-spawn.sh | 9061 | executed | core-lifecycle | shell |
 | bin/fm-startup-growth-check.sh | 417 | executed | helper | shell |
 | bin/fm-startup-memory-budget-lib.sh | 224 | sourced | library | shell |
 | bin/fm-startup-memory-budget.sh | 94 | executed | helper | shell |
 | bin/fm-startup-network.sh | 759 | executed | helper | shell |
-| bin/fm-storage-policy.sh | 93 | executed | helper | ported (full parity) |
+| bin/fm-storage-policy.sh | 97 | executed | helper | ported (full parity) |
 | bin/fm-stow-cascade.sh | 251 | executed | helper | shell |
 | bin/fm-stow-guard.sh | 238 | executed | helper | shell |
-| bin/fm-subagent-pretool-check.sh | 223 | executed | helper | shell |
+| bin/fm-subagent-pretool-check.sh | 267 | executed | helper | shell |
 | bin/fm-supervise-daemon.sh | 2374 | executed | later-ops | shell |
 | bin/fm-supervision-engine-lib.sh | 460 | sourced | library | shell |
-| bin/fm-supervision-handoff.sh | 205 | executed | later-ops | shell |
-| bin/fm-supervision-host.sh | 1393 | executed | later-ops | shell |
+| bin/fm-supervision-handoff.sh | 225 | executed | later-ops | shell |
+| bin/fm-supervision-host.sh | 1440 | executed | later-ops | shell |
 | bin/fm-supervision-instructions.sh | 359 | executed | later-ops | shell |
 | bin/fm-supervision-lib.sh | 113 | sourced | library | shell |
 | bin/fm-supervisor-target-lib.sh | 149 | sourced | library | shell |
@@ -340,14 +346,14 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-task-inbox-state-lib.sh | 33 | sourced | library | shell |
 | bin/fm-tasks-axi-lib.sh | 262 | sourced | library | shell |
 | bin/fm-tasks-axi.sh | 154 | executed | helper | shell |
-| bin/fm-teardown.sh | 4353 | executed | core-lifecycle | shell |
+| bin/fm-teardown.sh | 4426 | executed | core-lifecycle | shell |
 | bin/fm-test-isolation-proof.sh | 599 | executed | helper | shell |
 | bin/fm-test-linux.sh | 121 | executed | helper | shell |
 | bin/fm-test-run.sh | 2709 | executed | helper | shell |
 | bin/fm-test-tap-verify.sh | 133 | executed | helper | ported (full parity) |
 | bin/fm-timeout-lib.sh | 411 | sourced | library | shell |
 | bin/fm-timing-lib.sh | 175 | sourced | library | shell |
-| bin/fm-tmux-lib.sh | 391 | sourced | library | shell |
+| bin/fm-tmux-lib.sh | 398 | sourced | library | shell |
 | bin/fm-tool-update-check.sh | 1025 | executed | helper | shell |
 | bin/fm-trace-context-lib.sh | 227 | sourced | library | shell |
 | bin/fm-transition-lib.sh | 171 | sourced | library | shell |
@@ -355,19 +361,19 @@ The 2026-12-04 merge of upstream/main changed no shell script that has a Go port
 | bin/fm-turnend-guard-cursor.sh | 441 | executed | later-ops | shell |
 | bin/fm-turnend-guard-grok.sh | 90 | executed | later-ops | shell |
 | bin/fm-turnend-guard.sh | 584 | executed | later-ops | shell |
-| bin/fm-typesafe-lib.sh | 156 | sourced | library | shell |
+| bin/fm-typesafe-lib.sh | 175 | sourced | library | shell |
 | bin/fm-update-go-check.sh | 132 | executed | helper | ported (full parity) |
 | bin/fm-update.sh | 380 | executed | helper | shell |
 | bin/fm-usage-warner.sh | 524 | executed | helper | shell |
 | bin/fm-vendor-auth-probe.sh | 189 | executed | helper | shell |
-| bin/fm-wake-drain.sh | 1106 | executed | core-lifecycle | shell |
+| bin/fm-wake-drain.sh | 1136 | executed | core-lifecycle | shell |
 | bin/fm-wake-grant.sh | 111 | executed | core-lifecycle | shell |
-| bin/fm-wake-lib.sh | 3622 | sourced | library | shell |
+| bin/fm-wake-lib.sh | 3674 | sourced | library | shell |
 | bin/fm-warm-compact-lib.sh | 146 | sourced | library | shell |
 | bin/fm-watch-arm.sh | 945 | executed | core-lifecycle | shell |
 | bin/fm-watch-checkpoint.sh | 222 | executed | core-lifecycle | shell |
 | bin/fm-watch-key-lib.sh | 32 | sourced | library | shell |
-| bin/fm-watch.sh | 5646 | executed | core-lifecycle | shell |
+| bin/fm-watch.sh | 5869 | executed | core-lifecycle | shell |
 | bin/fm-worker-account-lib.sh | 629 | sourced | library | shell |
 | bin/fm-x-dismiss.sh | 122 | executed | later-ops | shell |
 | bin/fm-x-followup.sh | 326 | executed | later-ops | shell |
