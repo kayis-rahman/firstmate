@@ -51,13 +51,18 @@ func world(t *testing.T, engine string) (paths, string) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(root, "config")
+	state := filepath.Join(root, "state")
 	if err := os.MkdirAll(config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(state, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(config, "image-engine"), []byte(engine+"\n"+mflux+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return paths{config: config, state: filepath.Join(root, "state")}, mflux
+	os.Setenv("FM_HOME", root)
+	return paths{config: config, state: state}, mflux
 }
 
 func options(root string) Options {
@@ -66,6 +71,7 @@ func options(root string) Options {
 
 func TestRefusesLowMemory(t *testing.T) {
 	locations, _ := world(t, "mflux")
+	defer os.Unsetenv("FM_HOME")
 	runner := &fakeRunner{memory: "System-wide memory free percentage: 9%"}
 	err := run(options(t.TempDir()), locations, runner)
 	if err == nil || !strings.Contains(err.Error(), "free memory is 9%") {
@@ -75,6 +81,7 @@ func TestRefusesLowMemory(t *testing.T) {
 
 func TestRefusesExistingLock(t *testing.T) {
 	locations, _ := world(t, "mflux")
+	defer os.Unsetenv("FM_HOME")
 	if err := os.MkdirAll(filepath.Join(locations.state, "image-gen.lock"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +105,7 @@ func TestAutoSelection(t *testing.T) {
 	if !strings.Contains(strings.Join(runner.run, " "), "--base-model z-image-turbo --low-ram") {
 		t.Fatalf("mflux invocation lost its verified flags: %#v", runner.run)
 	}
+	defer os.Unsetenv("FM_HOME")
 
 	locations, _ = world(t, "auto")
 	runner = &fakeRunner{models: `{"data":[{"id":"local-image","capabilities":["image_generation"]}]}`, memory: "System-wide memory free percentage: 74%"}
@@ -112,14 +120,16 @@ func TestAutoSelection(t *testing.T) {
 	if len(runner.run) != 0 {
 		t.Fatalf("auto did not prefer image-capable MLX Serve: %#v", runner.run)
 	}
+	defer os.Unsetenv("FM_HOME")
 }
 
 func TestMLXServeCapsDimensions(t *testing.T) {
 	locations, _ := world(t, "auto")
+	defer os.Unsetenv("FM_HOME")
 	runner := &fakeRunner{models: `{"data":[{"id":"local-image","capabilities":["image_generation"]}]}`}
-	options := options(t.TempDir())
-	options.Width = 1537
-	err := run(options, locations, runner)
+	opt := options(t.TempDir())
+	opt.Width = 1537
+	err := run(opt, locations, runner)
 	if err == nil || !strings.Contains(err.Error(), "capped at 1536 px") {
 		t.Fatalf("expected MLX Serve cap refusal, got %v", err)
 	}
@@ -137,5 +147,60 @@ func TestMissingEngineMessage(t *testing.T) {
 	err := run(options(root), locations, &fakeRunner{models: `{"data":[]}`})
 	if err == nil || !strings.Contains(err.Error(), "MLX Serve has no image-capable model") || !strings.Contains(err.Error(), "mflux root") {
 		t.Fatalf("expected missing engine message, got %v", err)
+	}
+}
+
+func TestRefusesWhenPaused(t *testing.T) {
+	locations, _ := world(t, "mflux")
+	defer os.Unsetenv("FM_HOME")
+	if err := os.WriteFile(filepath.Join(locations.state, pauseFile), []byte("paused"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{memory: "System-wide memory free percentage: 74%"}
+	root := t.TempDir()
+	err := run(options(root), locations, runner)
+	if err == nil || !strings.Contains(err.Error(), "system is paused") {
+		t.Fatalf("expected paused refusal, got %v", err)
+	}
+}
+
+func TestResumesAfterPauseCleared(t *testing.T) {
+	locations, _ := world(t, "mflux")
+	defer os.Unsetenv("FM_HOME")
+	if err := os.WriteFile(filepath.Join(locations.state, pauseFile), []byte("paused"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(locations.state, pauseFile)); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{memory: "System-wide memory free percentage: 74%"}
+	root := t.TempDir()
+	if err := run(options(root), locations, runner); err != nil {
+		t.Fatalf("expected success after resume, got %v", err)
+	}
+	if len(runner.run) == 0 {
+		t.Fatalf("expected mflux command to run after resume")
+	}
+}
+
+func TestStatusNotPaused(t *testing.T) {
+	locations, _ := world(t, "mflux")
+	defer os.Unsetenv("FM_HOME")
+	_ = os.Remove(filepath.Join(locations.state, pauseFile))
+	_, msg, ok := Status()
+	if !ok || msg != "not paused" {
+		t.Fatalf("expected not paused, got (%v, %q)", ok, msg)
+	}
+}
+
+func TestStatusPausedEmptyFile(t *testing.T) {
+	locations, _ := world(t, "mflux")
+	defer os.Unsetenv("FM_HOME")
+	if err := os.WriteFile(filepath.Join(locations.state, pauseFile), []byte{}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paused, msg, ok := Status()
+	if !ok || !paused || msg != "paused" {
+		t.Fatalf("expected paused with default message, got (%v, %q, %v)", paused, msg, ok)
 	}
 }
