@@ -17,6 +17,9 @@ import (
 
 const mlxServeURL = "http://127.0.0.1:11234"
 
+// Pause state constant.
+const pauseFile = "image-gen-paused"
+
 type Options struct {
 	Prompt, Out, Engine string
 	References          []string
@@ -129,6 +132,14 @@ func run(options Options, locations paths, runner commandRunner) (err error) {
 	if err := os.MkdirAll(filepath.Dir(options.Out), 0o755); err != nil {
 		return err
 	}
+	// Refuse new requests when paused; do not interrupt an already-running job.
+	if data, err := os.ReadFile(filepath.Join(locations.state, pauseFile)); err == nil {
+		msg := strings.TrimSpace(string(data))
+		if msg == "" {
+			msg = "paused"
+		}
+		return fmt.Errorf("refusing image generation: system is paused (%s)", msg)
+	}
 	switch engine {
 	case "mflux":
 		command := mfluxCommand(config.MfluxRoot, options)
@@ -138,6 +149,73 @@ func run(options Options, locations paths, runner commandRunner) (err error) {
 	default:
 		return fmt.Errorf("unknown engine: %s", engine)
 	}
+}
+
+// StateDir resolves the state directory used for image-gen-internal files
+// (pause marker, lock). Production code calls Run, which resolves the same
+// value internally. This exported form lets tests verify state paths.
+func StateDir() string {
+	root := os.Getenv("FM_HOME")
+	if root == "" {
+		root = os.Getenv("FM_ROOT")
+	}
+	if root == "" {
+		root = filepath.Clean(filepath.Join(filepath.Dir(os.Args[0]), ".."))
+	}
+	config := os.Getenv("FM_CONFIG_OVERRIDE")
+	if config == "" {
+		config = filepath.Join(root, "config")
+	}
+	state := os.Getenv("FM_STATE_OVERRIDE")
+	if state == "" {
+		state = filepath.Join(root, "state")
+	}
+	return state
+}
+
+// Pause writes a file to state that blocks all new generation requests.
+// A job already running is not interrupted.
+func Pause() error {
+	state := StateDir()
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(state, pauseFile)
+	return os.WriteFile(path, []byte("paused\n"), 0o644)
+}
+
+// Resume clears the pause state so new generation requests are allowed again.
+func Resume() error {
+	state := StateDir()
+	path := filepath.Join(state, pauseFile)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return errors.New("image generation is not paused")
+		}
+		return err
+	}
+	return os.Remove(path)
+}
+
+// Status reports whether image generation is currently paused.
+// Returns (true, message, true) when paused with the stored reason.
+// Returns (false, "not paused", true) when running normally.
+// Returns (false, "", false) on unexpected filesystem error.
+func Status() (bool, string, bool) {
+	state := StateDir()
+	path := filepath.Join(state, pauseFile)
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return false, "not paused", true
+	}
+	if err != nil {
+		return false, "", false
+	}
+	msg := strings.TrimSpace(string(data))
+	if msg == "" {
+		msg = "paused"
+	}
+	return true, msg, true
 }
 
 func mlxURL() string {
