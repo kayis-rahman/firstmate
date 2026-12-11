@@ -40,13 +40,21 @@ Phase 2 applies the helper phase rule above, and within it prefers helpers that 
 
 Next candidates, with the reason each waits:
 
-- `git-strip-ai-trailers`: runs on every task commit, but its hook installer rewrites git hook configuration and needs a change of its own.
 - `agy-trust`: runs on every Antigravity spawn, but it enforces a trust scope boundary and deserves a dedicated parity review.
 - `devin-config`: small, but only runs for Devin workers.
 - `jev-mem-guard`: a shell wrapper over Python, so porting it means porting the whole Python tool.
 - `lavish-url`: depends on `bin/fm-lavish-url.py`, which ports with it.
 - `branch-prompt`, `ci-budget-warn`, `ensure-agents-md`, `housekeeping`: self-contained but run rarely or only in CI.
 - `operational-input`: runs constantly, but it is also a sourced library, so it is out of the helper rule.
+
+## Phase-3 selection
+
+Phase 3 ports one script per task when it sits on a safety path.
+`git-strip-ai-trailers` (`bin/fm-git-strip-ai-trailers.sh` -> `go/cmd/fm-git-strip-ai-trailers`, logic in `go/internal/gitstrip`) runs on every task commit through the commit-msg hook and installs the per-launch hooks directory, so it had its own task and review.
+Its three subcommands (message strip, `install`, `env-file`) are ported together, since the installer is the part that writes git hook configuration.
+Installed hooks keep working across the switch because the Go installer writes byte-identical hook files that still call the shell entry point `bin/fm-git-strip-ai-trailers.sh`, never the Go binary.
+That entry point routes to Go only when `config/go-pilot` lists the tool, and otherwise runs the shell fallback, which stays in place.
+The Go binary derives that entry point path from its own location (`bin/go-pilot/<tool>` -> `bin/fm-git-strip-ai-trailers.sh`).
 
 ## Helper parity results
 
@@ -85,11 +93,25 @@ Counts are passing cases per suite, so a suite that covers two tools repeats und
 
 A differential run of each entry point without and with `config/go-pilot`, comparing exit status, stdout, stderr, and written files, matched on all 843 cases, and each Go binary received the caller's stdin (6 checks).
 
+### Phase 3
+
+| Tool | Test suite | Shell passes | Go-pilot passes | Go unit tests | Status |
+| --- | --- | --- | --- | --- | --- |
+| git-strip-ai-trailers | `tests/fm-git-strip-ai-trailers.test.sh` | 22 | 22 | 7 | full parity |
+| git-strip-ai-trailers | `tests/fm-git-push-guard.test.sh` | 5 | 5 | 7 | full parity |
+
+The differential run drove `bin/fm-git-strip-ai-trailers.sh` without and with `config/go-pilot` on the same inputs and compared exit status, stdout, stderr, and every file written (path, mode, content hash, and content): 1153 cases in the default UTF-8 locale and 303 in the C locale, covering 1000 and 150 randomised multi-line messages, 65 hand-written message edge cases (every matched name and address, case and whitespace variants, CRLF, unterminated last line, NUL bytes, non-ASCII spaces), 14 usage, refusal and file-permission paths, 37 install layouts (flags, guard file variants, refused worktrees, symlinked and relative hooks directories, quoting, umask, reinstall over a read-only install, linked worktrees), and 37 env-file cases (every `GIT_CONFIG_COUNT` boundary, symlinked directory, overwrite).
+All cases matched except 6 that differ only in the wording of a failing OS tool's stderr (see below); their exit codes and written files matched.
+A real-commit proof in a scratch repository ran all four install-by-route and commit-by-route combinations (shell or Go installs the hooks, shell or Go handles the commit): in each, the Cursor and Claude co-author trailers were stripped, a human `Co-authored-by` and a `Reviewed-by` trailer were kept, and the author identity was unchanged.
+The hook files the two installers write are identical.
+
 Known differences from the shell path:
 
 - `project-mode` words its missing-argument usage line without bash's script path and line number.
 - `lavish-capture` words a missing board directory error differently.
 - `discord-front-desk-gate` ends the header at a NUL byte as macOS bash does, while bash 5 drops the NUL and reads on.
+- `git-strip-ai-trailers` words OS-level failures differently on stderr (unreadable message file, unwritable hooks or env-file directory, a failed temp-file move), because the shell prints the text of `mktemp`, `mv`, `mkdir` or its own redirection error with a script line number or random temp suffix; exit codes and written files match.
+- `git-strip-ai-trailers` ends a message line at its first NUL byte, as macOS bash 3.2 does, and treats the same Unicode spaces as white space that bash does in a UTF-8 locale (and only ASCII in the C locale).
 
 ## Upstream sync check
 
@@ -183,7 +205,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-gate-refuse-lib.sh | 175 | sourced | library | shell |
 | bin/fm-gemini-lib.sh | 107 | sourced | library | shell |
 | bin/fm-git-push-guard.sh | 163 | executed | helper | shell |
-| bin/fm-git-strip-ai-trailers.sh | 386 | executed | helper | shell |
+| bin/fm-git-strip-ai-trailers.sh | 406 | executed | helper | ported (full parity) |
 | bin/fm-go-pilot-build.sh | 14 | executed | helper | shell |
 | bin/fm-go-pilot.sh | 51 | executed | helper | shell |
 | bin/fm-guard.sh | 327 | executed | helper | shell |
