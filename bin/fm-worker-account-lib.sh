@@ -117,6 +117,24 @@ fm_worker_account_agy_env() {
   [ -z "$1" ] || [ "$1" = "${HOME:-}" ] || printf '%s\n' SSH_CONNECTION=fm-file-token
 }
 
+# fm_worker_account_agy_signed_out <executable> <root>
+# Exit 0 only when `agy models` under that account HOME (empty root: the
+# caller's own HOME) asks to sign in. Any other outcome, including a timeout,
+# exits 1 so a probe that cannot tell never claims a sign-out.
+fm_worker_account_agy_signed_out() {
+  local executable=$1 root=${2:-} agy_home agy_env out name
+  agy_home=$root
+  [ -n "$agy_home" ] || agy_home=${HOME:-}
+  agy_env=$(fm_worker_account_agy_env "$root")
+  local -a clean=(env -i "HOME=$agy_home" "PATH=${PATH:-}" ${agy_env:+"$agy_env"})
+  for name in TMPDIR USER LOGNAME; do
+    [ -z "${!name:-}" ] || clean+=("$name=${!name}")
+  done
+  out=$(fm_run_timed "${FM_WORKER_ACCOUNT_CHECK_SECONDS:-15}" "${clean[@]}" \
+    "$executable" models 2>&1 </dev/null) && return 1
+  printf '%s' "$out" | grep -qi 'sign in'
+}
+
 # fm_worker_account_list_file <harness>
 # Prints the declared account list file name for a runner that has one;
 # returns 1 for any other.

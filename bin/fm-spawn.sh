@@ -8930,6 +8930,12 @@ if [ "$HARNESS" = agy ]; then
   if ! agy_wait_for_working; then
     if [ "$AGY_ONBOARDING_SEEN" -eq 1 ]; then
       agy_spawn_fail "agy is parked on its first-run onboarding (color scheme, Terms of Service and data use) in window $T; run agy once interactively as this user on this host and complete it, then relaunch"
+    elif fm_worker_account_agy_signed_out "$AGY_BIN" "$WORKER_ACCOUNT_ROOT"; then
+      if [ -n "$WORKER_ACCOUNT_ROOT" ]; then
+        agy_spawn_fail "the Antigravity account at HOME=$WORKER_ACCOUNT_ROOT is signed out (agy models asks to sign in), so agy could not start the brief in window $T; sign in with HOME=$WORKER_ACCOUNT_ROOT agy, then relaunch"
+      else
+        agy_spawn_fail "the ordinary Antigravity account (the launching user's HOME) is signed out (agy models asks to sign in), so agy could not start the brief in window $T; sign in with agy, then relaunch"
+      fi
     elif [ "$AGY_TRUST_ANSWERED" -eq 1 ]; then
       agy_spawn_fail "agy did not start processing its brief after the folder-trust dialog was answered in window $T"
     elif [ "$AGY_TRUST_PREREGISTERED" -eq 1 ]; then

@@ -808,6 +808,11 @@ SH
 #!/usr/bin/env bash
 set -u
 if [ "${1:-}" = models ]; then
+  if [ -e "${HOME:-}/.fake-agy-signed-out" ]; then
+    echo "Fetching available models..." >&2
+    echo "Error: Please sign in to view available models. Launch the CLI without arguments to sign in." >&2
+    exit 1
+  fi
   if [ "${FM_FAKE_AGY_MODELS_FAIL:-0}" = 1 ]; then exit 3; fi
   if [ "${FM_FAKE_AGY_MODELS_HANG:-0}" = 1 ]; then cat > /dev/null; sleep 30; exit 0; fi
   printf 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n'
@@ -1129,6 +1134,41 @@ test_agy_pre_trusted_path_that_never_turns_busy_fails_the_spawn() {
   pass "fm-spawn: an agy dialog that never turns busy fails the spawn and closes the endpoint"
 }
 
+test_agy_signed_out_account_fails_the_spawn_naming_the_account() {
+  local id rec out rc root
+  id="agy-signedout-z15-$$"
+  rec=$(make_agy_spawn_case signedout "$id")
+  read_agy_spawn_record "$rec"
+  : > "$HOME_DIR/.fake-agy-signed-out"
+  rc=0
+  out=$(FM_FAKE_AGY_IGNORE_TRUST=1 FM_FAKE_AGY_ANSWER=stuck run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" \
+    "$FAKEBIN_DIR" "$id" --model gemini-3.8-flash-low) || rc=$?
+  [ "$rc" -ne 0 ] || fail "a signed-out agy account must fail the spawn"
+  assert_contains "$out" "ordinary Antigravity account" "the failure did not name the ordinary account"
+  assert_contains "$out" "is signed out" "the failure did not say the account is signed out"
+  assert_not_contains "$out" "did not start processing" "a signed-out account still reported the generic readiness failure"
+  assert_grep 'failed: the ordinary Antigravity account' <(sed -E 's/ \[at=[0-9]+\]//' "$HOME_DIR/state/$id.status") \
+    "the signed-out reason was not recorded in the task status"
+  # A signed-in account keeps the generic readiness failure.
+  id="agy-signedin-z16-$$"
+  rec=$(make_agy_spawn_case signedin "$id")
+  read_agy_spawn_record "$rec"
+  rc=0
+  out=$(FM_FAKE_AGY_IGNORE_TRUST=1 FM_FAKE_AGY_ANSWER=stuck run_agy_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" \
+    "$FAKEBIN_DIR" "$id" --model gemini-3.8-flash-low) || rc=$?
+  assert_contains "$out" "did not start processing its brief" "a signed-in account lost the generic readiness failure"
+  # The probe names a declared account's own HOME and never reads the caller's.
+  root="$CASE_DIR/acct2"
+  mkdir -p "$root"
+  : > "$root/.fake-agy-signed-out"
+  # shellcheck source=bin/fm-worker-account-lib.sh
+  (. "$ROOT/bin/fm-worker-account-lib.sh"
+    fm_worker_account_agy_signed_out "$FAKEBIN_DIR/agy" "$root" || exit 1
+    ! fm_worker_account_agy_signed_out "$FAKEBIN_DIR/agy" "$HOME_DIR" || exit 2) \
+    || fail "the sign-in probe did not follow the account HOME"
+  pass "fm-spawn: a signed-out agy account fails the spawn naming the account instead of the generic readiness failure"
+}
+
 test_agy_missing_binary_refuses_before_pane_creation() {
   local id rec out rc
   id="agy-missing-z5-$$"
@@ -1229,6 +1269,7 @@ test_agy_unregistered_path_ignores_busy_until_the_dialog_is_answered
 test_agy_unregistered_path_without_a_dialog_fails_the_spawn
 test_agy_pre_trusted_path_that_never_turns_busy_fails_the_spawn
 test_agy_first_run_onboarding_fails_the_spawn_with_its_own_reason
+test_agy_signed_out_account_fails_the_spawn_naming_the_account
 test_agy_missing_binary_refuses_before_pane_creation
 test_agy_secondmate_launch_pre_trusts_home_and_records_meta
 test_agy_spawn_arms_no_busy_wiring
