@@ -43,6 +43,8 @@ test_repository_positional_is_scout_optional_and_ship_required() {
   expect_code 0 "$rc" "scout scaffold without a repository must succeed (got: $out)"
   grep -Fxq 'You are in a disposable git worktree of the task repository, at a detached HEAD on a clean default branch.' \
     "$home/data/scout-no-repo/brief.md" || fail "scout scaffold without a repository rendered a malformed Setup line"
+  assert_grep 'Never kill, pkill, killall, or pipe ps, pgrep or grep output into kill or xargs kill' "$home/data/scout-no-repo/brief.md" \
+    "scout brief missing the no-kill-by-name rule"
 
   out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" scout-no-repo-base --scout --base-branch release/1 2>&1); rc=$?
   expect_code 0 "$rc" "scout scaffold with a base branch and no repository must succeed (got: $out)"
@@ -277,6 +279,8 @@ test_ship_modes_generate_clean_briefs() {
     # shellcheck disable=SC2016 # Match literal generated brief text.
     assert_grep 'wrap it as `bin/fm-heavy-slot.sh run <kind> -- <command>`' "$brief" \
       "$id: brief missing the shared heavy-slot rule"
+    assert_grep 'Never kill, pkill, killall, or pipe ps, pgrep or grep output into kill or xargs kill' "$brief" \
+      "$id: brief missing the no-kill-by-name rule"
     assert_grep "mid-task \`working:\` line (including setup complete) is nonterminal" "$brief" \
       "$id: brief missing nonterminal working:/setup-complete gate protection"
     assert_no_grep "EOF" "$brief" "$id: brief leaked a heredoc EOF marker (unterminated heredoc)"
@@ -941,6 +945,8 @@ test_secondmate_marked_request_reporting_contract() {
     "$ROOT/bin/fm-brief.sh" marked-request-reporting --secondmate --no-projects >/dev/null 2>&1
   brief="$home/data/marked-request-reporting/brief.md"
 
+  assert_grep 'Never kill, pkill, killall, or pipe ps, pgrep or grep output into kill or xargs kill' "$brief" \
+    "secondmate charter missing the no-kill-by-name rule"
   assert_grep 'A marked request requires one correlated answer after the work' "$brief" \
     "secondmate charter did not require the correlated answer after the work"
   assert_grep 'does not require a separate receipt or start acknowledgement' "$brief" \
