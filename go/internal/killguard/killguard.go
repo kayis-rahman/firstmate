@@ -233,7 +233,7 @@ func (a *analyzer) segment(seg segment, selUp, fed bool, tainted map[string]bool
 			return a.file(args[0].text, fed, depth), false
 		}
 	case strings.Contains(cmd[0].text, "/"):
-		return a.file(cmd[0].text, fed, depth), false
+		return a.file(cmd[0].text, fed, depth), selectors[base]
 	}
 	return false, selectors[base]
 }

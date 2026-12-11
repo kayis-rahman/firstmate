@@ -20,6 +20,8 @@ func TestCheck(t *testing.T) {
 	deny := []string{
 		// the 2026-12-11 incident, verbatim shape
 		"/bin/ps -axo pid=,command= | grep -E \"foo|^ *[0-9]+ claude\" | grep -v grep | awk '{print $1}' | xargs kill",
+		"/bin/ps -ax | awk '{print $1}' | xargs kill",
+		"/usr/bin/pgrep -f claude | xargs kill",
 		"pkill -f claude",
 		"killall node",
 		"sudo pkill -9 claude",
