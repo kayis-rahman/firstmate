@@ -151,6 +151,37 @@ func TestSweepGradleDaemonsFirstSightingAndMovedCPUStay(t *testing.T) {
 	}
 }
 
+func TestSweepGradleDaemonsKeepsAVersionWithABusySibling(t *testing.T) {
+	e, out := testEnv(t, true)
+	marker := stopStub(t, e)
+	sent := quick(t, func(int) bool { return true })
+	old := clockNow
+	t.Cleanup(func() { clockNow = old })
+	base := time.Now()
+	clockNow = func() time.Time { return base }
+	e.state = t.TempDir()
+	table := func(age, cpuB string) {
+		row := func(pid int, cpu string) string {
+			return "  " + strconv.Itoa(pid) + "     1   " + age + " " + cpu + " " + gradleDaemonCmd + "\n"
+		}
+		fakeTools(t, row(100, "0:30.00")+row(101, cpuB), "", "bash\n", "")
+	}
+	table("03:00:00", "0:10.00")
+	if _, _, err := e.gradleReading(); err != nil {
+		t.Fatal(err)
+	}
+	clockNow = func() time.Time { return base.Add(31 * time.Minute) }
+	table("03:31:00", "0:55.00") // 101 worked since; 100 did not
+	e.sweepGradleDaemons()
+	s := out.String()
+	if !strings.Contains(s, "skip gradle daemon pid=100 version=8.7") || !strings.Contains(s, "would also stop the busy daemon pid=101") {
+		t.Fatalf("idle daemon stopped together with its busy sibling:\n%s", s)
+	}
+	if exists(marker) || len(*sent) != 0 {
+		t.Fatalf("gradle --stop ran with a busy daemon of that version:\n%s", s)
+	}
+}
+
 func TestSweepGradleDaemonsKeptWhileAnIDEOrABuildRuns(t *testing.T) {
 	for name, tc := range map[string]struct{ extra, want string }{
 		"build": {"  400     1   00:30   1:00.00 /java -cp w.jar org.gradle.wrapper.GradleWrapperMain assembleDebug\n", "skip gradle daemons: a gradle build is running (pid 400)"},

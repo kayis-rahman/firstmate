@@ -184,12 +184,21 @@ func (e *env) sweepGradleDaemons() {
 		return
 	}
 	stopped := map[string]bool{} // versions already stopped
+	busyPID := map[string]int{}  // versions with a daemon that is not idle: gradle --stop would stop it too
+	for _, p := range g.daemons {
+		if v := GradleDaemonVersion(p.cmd); !isIdle(idle[p.pid]) && busyPID[v] == 0 {
+			busyPID[v] = p.pid
+		}
+	}
 	for _, p := range g.daemons {
 		v := GradleDaemonVersion(p.cmd)
 		label := fmt.Sprintf("gradle daemon pid=%d version=%s age=%s", p.pid, v, p.age.Round(time.Minute))
 		switch {
 		case !isIdle(idle[p.pid]):
 			fmt.Fprintf(e.out, "skip %s: %s\n", label, notIdleReason(idle[p.pid]))
+			continue
+		case busyPID[v] != 0:
+			fmt.Fprintf(e.out, "skip %s: gradle --stop would also stop the busy daemon pid=%d of the same version\n", label, busyPID[v])
 			continue
 		case !e.yes:
 			fmt.Fprintf(e.out, "would stop %s [gradle --stop]\n", label)
