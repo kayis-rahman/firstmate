@@ -146,10 +146,9 @@
 //	                  verified, then removed locally. An unmounted share keeps
 //	                  everything. Claude's per-project memory is never touched.
 //
-//	ios simulators    iOS devices outside the simulator-keep list are deleted
-//	                  and kept ones erased, with xcrun simctl only, never while
-//	                  any device is booted or an xcodebuild or test runner runs.
-//	                  The CoreSimulator size is shown against simulator-budget-gb.
+//	ios simulators   never changed: no device or runtime is erased, deleted, or
+//	                  shut down, whatever the config says. Only the CoreSimulator
+//	                  size is shown against simulator-budget-gb.
 //	run copies        no-mistakes worktrees of runs it reports as completed,
 //	                  failed, or cancelled, idle for scratch-idle-minutes and
 //	                  named by no process. Its repo mirrors stay.
@@ -159,8 +158,8 @@
 //
 // report lists the same cleanup items as candidates; only sweep --yes acts.
 // Videos are never deleted: they are moved under <archive>/videos/, and when
-// that is not possible the item holding them stays. Simulator folders are changed
-// only through simctl as above, and keep list paths are never touched. An absent or unmounted archive keeps every item
+// that is not possible the item holding them stays. Simulators are never
+// changed, and keep list paths are never touched. An absent or unmounted archive keeps every item
 // that needs it.
 //
 // Config under $FM_HOME/config (all optional; docs/configuration.md "Disk
@@ -174,7 +173,7 @@
 //	hygiene           runner-work-root, archive-dir, evidence-dir,
 //	                  evidence-max-age-days, scratch-root, scratch-idle-minutes,
 //	                  tmp-root, derived-data-dir, no-mistakes-worktrees-dir,
-//	                  simulator-keep, simulator-budget-gb, heavy-slot-wait-minutes,
+//	                  simulator-budget-gb, heavy-slot-wait-minutes,
 //	                  reserve-gb, reserve-file, emergency-pause
 //	hygiene-keep      one path per line that sweep never touches
 //

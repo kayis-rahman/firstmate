@@ -4388,13 +4388,11 @@ history-max-age-days 14
 antigravity-history-max-age-days 7
 history-dir /Volumes/piworm/firstmate-history-archive
 project-root ~/Documents/workspace/firstmate/projects
-simulator-keep iPhone 18 Pro
-simulator-keep iPhone 17
 simulator-budget-gb 8
 heavy-slot-wait-minutes 10
 ```
 
-`simulator-keep` may repeat and names the iOS simulator devices that are erased rather than deleted; any such line replaces the two defaults.
+A `simulator-keep` line from an older config is still accepted and ignored.
 `simulator-budget-gb` is the `~/Library/Developer/CoreSimulator` size the report compares against.
 The reserve and pause settings are under [Disk emergency step](#disk-emergency-step).
 
@@ -4428,7 +4426,7 @@ The cleanup routines below are listed by `report` as candidates and acted on onl
 - Leaked helper processes: the `npm exec @coding-solo/godot-mcp` launcher and its `sh` or `node` child (no other MCP server or `npx` launcher is matched), older than 24 hours, are stopped with `SIGTERM` when no live agent, macOS app, terminal multiplexer, or firstmate process sits above them in the process tree (a helper parented to process 1 is the usual case).
   A helper whose parent session is alive is listed with that reason and left alone, and no agent, watcher, or worker process is ever signalled.
 - Temp build folders: a folder directly under `tmp-root` that holds Xcode, Gradle, or Cargo build output, or is a `puppeteer_dev_chrome_profile-*` browser profile, goes only when nothing in it changed within `scratch-idle-minutes`, no process command line or working directory names it, the sweep is not running from it, and no volume is mounted on or inside it.
-- iOS simulators: devices outside `simulator-keep` are deleted and kept devices are erased (their apps and data go), only through `xcrun simctl`, and only while no simulator is booted and no `xcodebuild` or test runner runs.
+- iOS simulators: never changed. The sweep runs no `simctl` command, so no device or runtime is erased, deleted, or shut down, and only the `CoreSimulator` size is reported.
 - no-mistakes run copies: a working copy under `no-mistakes-worktrees-dir` goes only when no-mistakes reports its run as completed, failed, or cancelled, nothing in it changed within `scratch-idle-minutes`, and no process names it; the repo mirrors stay.
 - Mounted images: a disk image mounted under `tmp-root` or `scratch-root` is listed with its mount point, backing image, and size.
   Sweep detaches it with `hdiutil detach` (never forced) only when no process holds files on the volume (`lsof`), the owning scratch session is no longer live, and the image is idle; a busy or live one is report-only.
@@ -4448,7 +4446,7 @@ The SwiftPM cache (`~/Library/Caches/org.swift.swiftpm`) has no clean command th
 
 Treehouse slots of every pool under the treehouse root go only through `treehouse destroy <path> --yes` without any `--include-*` flag, and only when no task record names the slot.
 Finished-task data folders (done or gone from the backlog, no `state/<id>.meta`) are packed except their top-level `.md` files into one verified tar in the archive.
-Videos are only moved inside the archive, never deleted; simulator folders are changed only through `simctl` as above.
+Videos are only moved inside the archive, never deleted; simulators are never changed.
 Simulator and build output folders already in the archive are offered separately and removed only with `--archive-builds --yes`.
 
 ### Disk emergency step
