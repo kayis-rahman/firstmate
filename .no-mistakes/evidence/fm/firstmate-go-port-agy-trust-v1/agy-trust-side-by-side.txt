@@ -1,0 +1,36 @@
+=== wt: IDENTICAL
+rc=2
+usage: fm-agy-trust.sh <worktree> <project>
+       fm-agy-trust.sh --secondmate-home <home> <id>
+=== primary: IDENTICAL
+rc=2
+usage: fm-agy-trust.sh <worktree> <project>
+       fm-agy-trust.sh --secondmate-home <home> <id>
+=== other: IDENTICAL
+rc=2
+usage: fm-agy-trust.sh <worktree> <project>
+       fm-agy-trust.sh --secondmate-home <home> <id>
+=== plain: IDENTICAL
+rc=2
+usage: fm-agy-trust.sh <worktree> <project>
+       fm-agy-trust.sh --secondmate-home <home> <id>
+=== usage: IDENTICAL
+rc=2
+usage: fm-agy-trust.sh <worktree> <project>
+       fm-agy-trust.sh --secondmate-home <home> <id>
+=== sm: IDENTICAL
+rc=2
+usage: fm-agy-trust.sh <worktree> <project>
+       fm-agy-trust.sh --secondmate-home <home> <id>
+=== smnomarker: IDENTICAL
+rc=2
+usage: fm-agy-trust.sh <worktree> <project>
+       fm-agy-trust.sh --secondmate-home <home> <id>
+=== notdir: IDENTICAL
+rc=2
+usage: fm-agy-trust.sh <worktree> <project>
+       fm-agy-trust.sh --secondmate-home <home> <id>
+=== dotdot: IDENTICAL
+rc=2
+usage: fm-agy-trust.sh <worktree> <project>
+       fm-agy-trust.sh --secondmate-home <home> <id>
