@@ -191,6 +191,9 @@ esac
 . "$SCRIPT_DIR/fm-dod-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
+
+# shellcheck disable=SC2016 # Backticks are literal generated brief text.
+KILL_RULE='Never kill, pkill, killall, or pipe ps, pgrep or grep output into kill or xargs kill for processes selected by name or pattern: this machine runs the whole fleet, and one such cleanup line stopped every worker and second mate at once. Stop only exact PIDs you started yourself and recorded (capture `$!` at launch), and make any proof that must kill processes seed its own and kill only those by PID. `bin/fm-kill-guard.sh` denies the name and pattern shapes before they run.'
 PAUSED_VERB=${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}
 IFS= read -r -d '' CREWMATE_PAUSE_INSTRUCTIONS <<EOF || true
    Use \`$PAUSED_VERB: {why}\` - distinct from \`blocked:\` - when deliberately waiting for work or an external condition expected to clear on its own.
@@ -607,6 +610,7 @@ Do not invent a second delegation system.
 You do not generate your own work.
 Act only on tasks the main firstmate routes to you.
 Never start a survey, audit, or "find improvements" sweep on your own initiative; that is not your job and it is unwanted.
+$KILL_RULE
 
 # The captain and the parent channel
 Nobody reads this chat: the captain and the main firstmate see only what is appended to $STATUS_FILE, and a captain-facing sentence that is not appended there has not been sent.
@@ -802,6 +806,7 @@ The report is the only thing that survives, so anything worth keeping must be in
 # Rules
 $IMAGE_GEN_RULE
 $HEAVY_SLOT_RULE
+$KILL_RULE
 1. Never push to any remote and never open a PR.
 2. Stay inside this worktree; outside it, write only the report and status file below, except for the task's empty-inventory attestation through \`fm-captain-hold.sh complete --none\`, exactly as specified under Definition of done.
 3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
@@ -884,6 +889,7 @@ If the top-level path is the primary checkout or not the worktree you were launc
 # Rules
 $IMAGE_GEN_RULE
 $HEAVY_SLOT_RULE
+$KILL_RULE
 $RULE1
 2. Keep project edits inside this worktree; keep proof and scratch output outside it, under \`$DATA/$ID/\` or a temporary directory.
    Outside the worktree, write only that task material and the status and steering-inbox records authorized below.
