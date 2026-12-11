@@ -52,18 +52,19 @@ func TestDaemonIdleFor(t *testing.T) {
 		mark(6, cpuReading{min(40), "2:00.00"}), // 0.2s of noise in 40 minutes
 		mark(7, cpuReading{min(600), "10:00.00"}, cpuReading{min(35), "10:30.00"}, cpuReading{min(1), "10:30.00"}), // idle for hours, then a 3 minute burst just now
 		mark(8, cpuReading{min(600), "10:00.00"}, cpuReading{min(35), "10:30.00"}, cpuReading{min(1), "10:30.00"}), // idle for hours, still idle
+		mark(9, cpuReading{min(1440), "10:00.00"}), // last sweep a day ago, build finished a minute ago
 	}
 	idle, marks := DaemonIdleFor(prev, []psProc{
 		p(1, "0:10.00"), p(2, "1:30.00"), p(3, "0:01.00"), p(5, "0:02.00"), p(6, "2:00.20"),
-		p(7, "13:30.00"), p(8, "10:30.50"),
+		p(7, "13:30.00"), p(8, "10:30.50"), p(9, "20:00.00"),
 	}, now)
-	want := map[int]time.Duration{1: 40 * time.Minute, 2: 0, 3: 0, 5: 0, 6: 40 * time.Minute, 7: 0, 8: 35 * time.Minute}
+	want := map[int]time.Duration{1: 40 * time.Minute, 2: 0, 3: 0, 5: 0, 6: 40 * time.Minute, 7: 0, 8: 35 * time.Minute, 9: 0}
 	for pid, d := range want {
 		if idle[pid] != d {
 			t.Errorf("pid %d idle for %s, want %s", pid, idle[pid], d)
 		}
 	}
-	if len(marks) != 7 {
+	if len(marks) != 8 {
 		t.Errorf("marks %+v: only the processes read now are kept", marks)
 	}
 	for _, m := range marks {

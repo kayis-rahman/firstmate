@@ -118,7 +118,7 @@ func parseCPU(s string) (time.Duration, bool) {
 // and start time. It is idle when the most recent reading at least 30 minutes old
 // shows CPU growth under 1 percent of the time since (background GC and JIT
 // noise); the idle time is then the age of that reading. With no reading that old,
-// or more growth, it is not idle (0). marks is what to keep for the next sweep:
+// more growth, or a reading older than an hour (too stale to show recent quiet), it is not idle (0). marks is what to keep for the next sweep:
 // the readings of the last two hours, plus the one idleness was judged against.
 func DaemonIdleFor(prev []idleMark, procs []psProc, now time.Time) (idle map[int]time.Duration, marks []idleMark) {
 	idle = map[int]time.Duration{}
@@ -139,7 +139,7 @@ func DaemonIdleFor(prev []idleMark, procs []psProc, now time.Time) (idle map[int
 			}
 		}
 		if base != nil {
-			if b, ok := parseCPU(base.CPU); ok && curOK && cur >= b && (cur-b)*100 < now.Sub(time.Unix(base.At, 0)) {
+			if b, ok := parseCPU(base.CPU); ok && curOK && cur >= b && now.Sub(time.Unix(base.At, 0)) <= 2*daemonIdleWindow && (cur-b)*100 < now.Sub(time.Unix(base.At, 0)) {
 				idle[p.pid] = now.Sub(time.Unix(base.At, 0))
 			}
 		}
