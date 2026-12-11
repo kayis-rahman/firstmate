@@ -124,3 +124,9 @@ reset
 HOME="$TMP/nohome" HF_TOKEN= "$TOOL" sfx --prompts "$TMP/p.tsv" --out "$TMP/wav" > "$LOG" 2>&1 && fail "sfx ran without a Hugging Face sign-in"
 grep -q 'hf auth login' "$LOG" && [ ! -e "$TMP/calls" ] || fail "sfx must stop before renting when no sign-in exists"
 pass "sfx stops before renting a runtime when Hugging Face is not signed in"
+
+reset
+"$TOOL" music --prompts "$TMP/p.tsv" --out "$TMP/wav" > "$LOG" 2>&1
+[ "$(up)" = 1 ] && grep -q 'stops after' "$LOG" || fail "music without --stop should leave the runtime warm like video"
+wait_down || fail "idle timer did not stop the music runtime"
+pass "music uses the same idle timer as the other jobs and stops its runtime when idle"
