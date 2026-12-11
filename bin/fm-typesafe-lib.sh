@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2034 # error/reason globals are read by sourcing callers.
 _FM_TYPESAFE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Shared TypeSafe URL/path validation, credential-source reading, and
 # dispatch-never-send checking for bin/fm-dispatch-resolve.sh and
