@@ -323,6 +323,31 @@ later output')
   pass "fm-busy-lib: agy classifies busy and idle only from their own status rows"
 }
 
+# agy 1.5.15 draws its idle composer as a `>` glyph (palette 12) and an
+# `Auto mode: ...` placeholder (palette 8) between two rules, with a footer
+# below. idle-composer.ansi is the styled tail of a live idle pane; typed-
+# composer.ansi is the same capture with typed text in place of the placeholder.
+# Only an agy identity makes the palette-8 run a placeholder, so an idle agy
+# proves the composer empty and fm-control exit and relaunch can proceed.
+test_agy_idle_composer_reads_empty_only_with_an_agy_identity() {
+  local fixtures caps idle typed got
+  fixtures="$ROOT/tests/fixtures/agy-1.5.15"
+  caps=$(printf 'styled=1\ncursor=0\nidentity=1\nrows=5\n')
+  idle=$(cat "$fixtures/idle-composer.ansi")
+  typed=$(cat "$fixtures/typed-composer.ansi")
+  got=$(fm_composer_classify_screen "$caps" "$idle")
+  [ "$got" = need-identity ] || fail "an agy-shaped composer must ask for identity, got '$got'"
+  got=$(fm_composer_classify_screen "$caps" "$idle" '' "agy$(printf '\t')idle")
+  [ "$got" = empty ] || fail "an idle agy composer must read empty, got '$got'"
+  got=$(fm_composer_classify_screen "$caps" "$idle" '' "agy$(printf '\t')working")
+  [ "$got" = unknown ] || fail "a working agy must stay unknown, got '$got'"
+  got=$(fm_composer_classify_screen "$caps" "$idle" '' probe-absent)
+  [ "$got" = unknown ] || fail "an unidentified agy-shaped composer must stay unknown, got '$got'"
+  got=$(fm_composer_classify_screen "$caps" "$typed" '' "agy$(printf '\t')idle")
+  [ "$got" = pending ] || fail "typed agy composer text must read pending, got '$got'"
+  pass "fm-composer-lib: an idle agy composer reads empty, typed text pending, and nothing without agy identity"
+}
+
 test_agy_tmux_names_the_native_binary_an_agent() {
   local got
   # shellcheck source=/dev/null
@@ -1179,6 +1204,7 @@ test_agy_control_mechanics_are_the_verified_ones
 test_agy_busy_tail_needs_the_pinned_status_row
 test_agy_busy_signatures_are_harness_scoped
 test_agy_classify_needs_a_positive_row_for_busy_and_idle
+test_agy_idle_composer_reads_empty_only_with_an_agy_identity
 test_agy_tmux_names_the_native_binary_an_agent
 test_agy_session_lock_ancestry_recognizes_antigravity
 test_agy_session_lock_reads_argv0_under_a_spaced_path

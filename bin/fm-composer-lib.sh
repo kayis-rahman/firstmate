@@ -328,6 +328,7 @@ fm_composer_strip_ghost() {
   local grayscope=0
   fm_composer_kiro_scope && grayscope=1
   LC_ALL=C awk -v lumamax="${FM_COMPOSER_GHOST_LUMA_MAX:-128}" -v grayscope="$grayscope" \
+    -v agyscope="${FM_COMPOSER_AGY_SCOPE:-0}" \
     -v graylumamax="${FM_COMPOSER_GHOST_GRAY_LUMA_MAX:-180}" \
     -v grayspreadmax="${FM_COMPOSER_GHOST_GRAY_SPREAD_MAX:-12}" '
     function sgr_code(v, b) {
@@ -375,6 +376,15 @@ fm_composer_strip_ghost() {
       if (n >= 232 && n <= 255) return 8 + (n - 232) * 10
       return -1
     }
+    # agy_palette_ghost: 1 when the 256-colour foreground index n is the one agy
+    # draws its idle placeholder in (38;5;8, the bright-black palette entry; the
+    # `Auto mode: ...` hint on its composer row, verified live on agy 1.5.15
+    # where the `>` glyph is 38;5;12 and typed text is the default foreground).
+    # Palette 0-15 is theme-dependent, so this is read ONLY on a screen the
+    # identity probe of the backend attributes to agy (FM_COMPOSER_AGY_SCOPE=1).
+    function agy_palette_ghost(n) {
+      return (agyscope == 1 && n == 8) ? 1 : 0
+    }
     function gray_is_dark(lv) {
       return (lv >= 0 && lv < ceiling_for(lv, lv, lv)) ? 1 : 0
     }
@@ -386,7 +396,7 @@ fm_composer_strip_ghost() {
       spec = a[p]
       if (index(spec, ":") > 0) {           # colon form: whole colour in a[p]
         nf = split(spec, f, ":")
-        if (f[2] == "5" && nf >= 3) return gray_is_dark(palette_gray_level(f[nf] + 0))
+        if (f[2] == "5" && nf >= 3) return (agy_palette_ghost(f[nf] + 0) || gray_is_dark(palette_gray_level(f[nf] + 0))) ? 1 : 0
         if (f[2] != "2" || nf < 5) return 0
         r = f[nf - 2] + 0; g = f[nf - 1] + 0; b = f[nf] + 0
         return ((299*r + 587*g + 114*b) / 1000 < ceiling_for(r, g, b)) ? 1 : 0
@@ -394,7 +404,7 @@ fm_composer_strip_ghost() {
       if (p + 1 > k) return 0
       if (a[p + 1] == "5") {
         if (p + 2 > k) return 0
-        return gray_is_dark(palette_gray_level(a[p + 2] + 0))
+        return (agy_palette_ghost(a[p + 2] + 0) || gray_is_dark(palette_gray_level(a[p + 2] + 0))) ? 1 : 0
       }
       if (a[p + 1] != "2" || p + 4 > k) return 0
       r = a[p + 2] + 0; g = a[p + 3] + 0; b = a[p + 4] + 0
@@ -2466,6 +2476,10 @@ EOF
         local FM_COMPOSER_GHOST_LUMA_MAX=160
         ;;
       cortex) cortex_proven=1 ;;
+      agy)
+        # agy's placeholder is a theme palette grey; see fm_composer_strip_ghost.
+        local FM_COMPOSER_AGY_SCOPE=1
+        ;;
     esac
   fi
   [ "$cursor" = 1 ] || cy=''
@@ -2634,6 +2648,12 @@ _fm_composer_classify_pi_rows() {  # <screen> <styled>
     raw=$(_fm_composer_screen_row "$row" "$screen")
     content=$(_fm_composer_row_content "$raw" "$styled")
     fm_composer_normalize_trim_var content
+    # agy draws its `>` prompt glyph inside the rule pair, left of the typed
+    # text, so on an agy-attributed screen that one glyph is not content.
+    if [ "${FM_COMPOSER_AGY_SCOPE:-0}" = 1 ] && [ "${content%%[[:space:]]*}" = '>' ]; then
+      content=${content#>}
+      fm_composer_normalize_trim_var content
+    fi
     if [ -n "$content" ]; then
       printf 'pending'
       return 0
@@ -2658,7 +2678,7 @@ _fm_composer_classify_bare_pi_overlap() {  # <screen> <styled> <has-identity> <i
     return 0
   fi
   agent=${identity%%$'\t'*}
-  if [ "$agent" = pi ] || [ "$agent" = pig ]; then
+  if [ "$agent" = pi ] || [ "$agent" = pig ] || [ "$agent" = agy ]; then
     _fm_composer_pi_verdict "$screen" "$styled" "$has_identity" "$identity"
   else
     _fm_composer_classify_bare_row "$screen" "$styled" "$row"
@@ -2697,7 +2717,10 @@ _fm_composer_pi_verdict() {  # <screen> <styled> <has_identity> <identity>
   # polytoken keeps the strict unknown - its composer really is empty
   # mid-turn (Enter queues, verified live), but the unknown keeps the
   # busy-queue conversion honest through the submit cores.
-  if { [ "$agent" != pi ] && [ "$agent" != pig ] && [ "$agent" != polytoken ]; } \
+  # agy 1.5.15 is the third: its idle composer is a full-width rule pair over
+  # one `>` row with the `? for shortcuts` footer below (captured in
+  # tests/fixtures/agy-1.5.15/idle.vt), so an idle agy proves it the same way.
+  if { [ "$agent" != pi ] && [ "$agent" != pig ] && [ "$agent" != polytoken ] && [ "$agent" != agy ]; } \
     || [ "$FM_COMPOSER_SCAN_PI_PAIR_VALID" != 1 ]; then
     printf 'unknown'
     return 0

@@ -993,6 +993,7 @@ fm_backend_rex_composer_identity() {  # <target>
         pi|pi-signed|pi-launcher|Pi) owner=pi ;;
         polytoken) owner=polytoken ;;
         command-code) owner=commandcode ;;
+        agy|antigravity) owner=agy ;;
       esac
       [ -z "$owner" ] || break
     done

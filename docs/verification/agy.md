@@ -209,14 +209,16 @@ Herdr tracks agy natively (`antigravity-cli` integration, detected as `agent=agy
 The tmux adapter classifies the anchored process names `agy` and `antigravity` as `agent` through the shared name vocabulary in `bin/fm-agent-process-lib.sh`, the muse/omp precedent for short bare-word names; `exe` reads as `agent` only with the argv[0] evidence above.
 agy is included in the session-lock name vocabulary in `bin/fm-session-lock-lib.sh` (`FM_HARNESS_RE` and `FM_HARNESS_NAMES`), recognizing an agy ancestor process as a verified session-lock holder.
 
-## Composer: unknown by design
+## Composer: empty only with an agy identity
 
-Byte-level capture of the idle pane shows a bare unstyled `>` between two full-width `─` rules, with an unstyled `? for shortcuts` cell and a dim (`SGR 2`) model cell in the status row below.
-The shared classifier reads that bare `>` as `unknown` under the dead-shell rule, never `empty`.
+Byte-level capture of the idle agy 1.5.15 pane (2026-12-11, Rex) shows a `>` glyph (`38;5;12`) and an `Auto mode: ...` placeholder (`38;5;8`) on one row between two full-width `─` rules, with a `? for shortcuts` cell and a dim (`SGR 2`) model cell in the status row below.
+That is the separated shape the classifier owns for pi and polytoken, so an idle agy proves it the same way: the tmux and Rex identity probes name the `agy` and `antigravity` processes, and Herdr's native agent identity already reports `agy`.
+With that identity the classifier reads the palette-8 run as the placeholder and drops the lone `>` glyph, so an idle agy reads `empty`, typed text reads `pending`, and a working agy stays `unknown`.
+Palette 0-15 is theme-dependent, so the placeholder rule is scoped to an agy identity and never applies elsewhere; without one the shape stays `unknown`, so `fm-control exit` and `relaunch` no longer need the pane closed by hand on an idle agy.
+`tests/fixtures/agy-1.5.15/idle-composer.ansi` and `typed-composer.ansi` pin both reads.
 Steering still confirms delivery: the Herdr submit core leads with the native `idle`-to-`working` transition, which agy performs, and the delivery footer regex covers the tmux path.
 agy renders the busy footer late for that confirm loop - about 1.5 s after Enter for a short steer and 4-5 s for a realistic longer brief, measured live on `agy 1.2.1` (2026-09-12) against the shared budget's 3 x 0.4 s - so `bin/fm-send.sh` gives agy typed targets a longer default submit-confirm budget (20 retries, about 8 s at the default cadence); an explicit `FM_SEND_RETRIES` still wins and every other harness keeps the shared 3-retry default.
 `tests/fm-send-agy-confirm.test.sh` pins the raised default and `tests/fm-agy-harness.test.sh` pins the Herdr transition path.
-This is the cursor precedent, not a gap to patch in shared code.
 
 ## Supervised task: spawn, steer, relaunch, and exit through the new path
 

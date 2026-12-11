@@ -129,6 +129,7 @@ fm_tmux_composer_identity() {  # <target>
           pi|pi-signed|pig|pi-launcher|Pi) owner=pi ;;
           polytoken) owner=polytoken ;;
           command-code) owner=commandcode ;;
+          agy|antigravity) owner=agy ;;
         esac
         if [ -z "$owner" ]; then
           args=$(LC_ALL=C ps -p "$pid" -o args= 2>/dev/null) || args=
@@ -145,6 +146,7 @@ EOF
     case "${comm##*/}" in
       pi|pi-signed|pig|pi-launcher) owner=pi ;;
       polytoken) owner=polytoken ;;
+      agy|antigravity) owner=agy ;;
     esac
   fi
   [ -n "$owner" ] || return 1

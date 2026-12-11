@@ -370,6 +370,30 @@ test_pi_identity_requires_readable_busy_state() (
   pass "fm_tmux_composer_identity: unknown busy state cannot become idle identity"
 )
 
+test_agy_process_names_give_agy_identity() (
+  local name out
+  # Mocks stay in this subshell; see test_pi_identity_requires_readable_busy_state.
+  # shellcheck disable=SC2329 # Mock invoked indirectly by the sourced adapter.
+  tmux() {
+    local arg
+    for arg in "$@"; do
+      case "$arg" in
+        *pane_tty*) printf '\n'; return 0 ;;
+        *pane_current_command*) printf '%s\n' "$FAKE_COMM"; return 0 ;;
+      esac
+    done
+    return 1
+  }
+  # shellcheck disable=SC2329 # Mock invoked indirectly by the sourced adapter.
+  fm_pane_busy_state() { printf 'idle'; }
+  for name in agy antigravity; do
+    FAKE_COMM=$name
+    out=$(fm_tmux_composer_identity fakepane) || fail "pane command $name must produce an agy identity"
+    [ "$out" = "agy$(printf '\t')idle" ] || fail "pane command $name must read agy idle, got '$out'"
+  done
+  pass "fm_tmux_composer_identity: the agy and antigravity process names identify agy"
+)
+
 test_bordered_busy_signatures_are_pending() {
   local dir fb capture out signature
   dir="$TMP_ROOT/bordered-busy-signatures"; mkdir -p "$dir"
@@ -697,6 +721,7 @@ test_two_row_composer_reads_text_above_empty_cursor_row
 test_wrapped_composer_reads_all_content_rows
 test_proven_box_bottom_border_cursor_classifies_content
 test_pi_identity_requires_readable_busy_state
+test_agy_process_names_give_agy_identity
 test_bordered_busy_signatures_are_pending
 test_non_bordered_busy_footer_is_unknown_strict
 test_clipped_bordered_box_is_unknown
