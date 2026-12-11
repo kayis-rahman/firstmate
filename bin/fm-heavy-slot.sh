@@ -6,10 +6,16 @@
 #   fm-heavy-slot.sh release [<token> | --pid N]
 #   fm-heavy-slot.sh status
 #
-# One machine-wide FIFO queue: waiters are served in arrival order, and a holder
-# or waiter whose process died is dropped automatically. Exit 75 on --timeout.
+#   fm-heavy-slot.sh overdue      holders past their warning age, reported once
+#   fm-heavy-slot.sh launcher     install the stable machine-wide entry
+#
+# One machine-wide queue: waiters are served in arrival order within the total
+# capacity and each per-resource limit (docs/configuration.md "Heavy-job pool"),
+# and a holder or waiter whose process died is dropped automatically. Exit 75 on
+# --timeout, 2 on a malformed config/heavy-slot.
 # Env: FM_HEAVY_SLOT_DIR (default ~/.cache/firstmate/heavy-slot),
-# FM_HEAVY_SLOT_CAPACITY (default 1). The logic is Go (go/internal/heavyslot);
+# FM_HEAVY_SLOT_CAPACITY (total capacity; overrides config/heavy-slot, default 3).
+# The logic is Go (go/internal/heavyslot);
 # this entry point builds bin/go-pilot/heavy-slot on first use or after a
 # source change, then execs it.
 set -eu

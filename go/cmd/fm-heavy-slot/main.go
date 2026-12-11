@@ -11,10 +11,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/firstmate/firstmate/internal/heavyslot"
+	"github.com/firstmate/firstmate/internal/pathx"
 )
 
 const usage = `Usage:
@@ -22,15 +24,25 @@ const usage = `Usage:
   fm-heavy-slot.sh acquire <kind> [--timeout D] [--pid N]
   fm-heavy-slot.sh release [<token> | --pid N]
   fm-heavy-slot.sh status
+  fm-heavy-slot.sh overdue
+  fm-heavy-slot.sh launcher
 
 One machine-wide queue for heavy jobs (godot, xcodebuild, emulator, gradle,
-remotion, ...). Waiters are served first come, first served. A holder or waiter
-whose process died is dropped automatically.
+remotion, ...). Waiters are served first come, first served within the total
+capacity and each per-resource limit; a waiter held back only by its own limit
+lets other kinds pass. A holder or waiter whose process died is dropped
+automatically.
 run     waits, runs the command holding the slot, releases on exit (preferred).
 acquire waits, prints a release token; the slot is held until release or until
         --pid (default: the caller's parent process) exits.
+overdue prints each holder past its warning age once (then marks it) and never
+        stops it; the watcher turns those lines into a check wake.
+launcher writes <state dir>/heavy-slot, a stable machine-wide entry for commands
+        that cannot know this checkout's path (a no-mistakes test step).
 --timeout D  give up after D (e.g. 90s, 45m); exit 75. Default: wait forever.
-Env: FM_HEAVY_SLOT_DIR (state dir), FM_HEAVY_SLOT_CAPACITY (default 1).
+Policy: config/heavy-slot (docs/configuration.md "Heavy-job pool"); a malformed
+file exits 2. Env: FM_HEAVY_SLOT_DIR (state dir), FM_HEAVY_SLOT_CAPACITY
+(total capacity, overrides the file), FM_CONFIG_OVERRIDE / FM_HOME (config home).
 `
 
 func stateDir() string {
@@ -44,11 +56,31 @@ func stateDir() string {
 	return filepath.Join(home, ".cache", "firstmate", "heavy-slot")
 }
 
-func capacity() int {
-	if n, err := strconv.Atoi(os.Getenv("FM_HEAVY_SLOT_CAPACITY")); err == nil && n > 0 {
-		return n
+func configPath() string {
+	if d := os.Getenv("FM_CONFIG_OVERRIDE"); d != "" {
+		return filepath.Join(d, heavyslot.ConfigFile)
 	}
-	return 1
+	home := os.Getenv("FM_HOME")
+	if home == "" {
+		home = pathx.CodeRoot()
+	}
+	return filepath.Join(home, "config", heavyslot.ConfigFile)
+}
+
+// loadConfig is the policy file plus the capacity env override.
+func loadConfig() (heavyslot.Config, error) {
+	c, err := heavyslot.LoadConfig(configPath())
+	if err != nil {
+		return c, err
+	}
+	if v := os.Getenv("FM_HEAVY_SLOT_CAPACITY"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return c, fmt.Errorf("FM_HEAVY_SLOT_CAPACITY=%q must be a whole number of at least 1", v)
+		}
+		c.Capacity = n
+	}
+	return c, nil
 }
 
 func fail(code int, format string, a ...any) int {
@@ -111,7 +143,19 @@ func run(argv []string) int {
 	if err != nil {
 		return fail(2, "%v", err)
 	}
-	l := heavyslot.New(stateDir(), capacity())
+	if cmd == "release" || cmd == "launcher" {
+		// These never need the policy, so a broken config cannot trap a holder.
+		l := heavyslot.New(stateDir(), 1)
+		return runCmd(cmd, o, l)
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		return fail(2, "%v", err)
+	}
+	return runCmd(cmd, o, heavyslot.NewWithConfig(stateDir(), cfg))
+}
+
+func runCmd(cmd string, o opts, l *heavyslot.Lock) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -156,15 +200,38 @@ func run(argv []string) int {
 		}
 		fmt.Printf("released %d\n", n)
 		return 0
+	case "launcher":
+		p, err := writeLauncher(stateDir())
+		if err != nil {
+			return fail(1, "%v", err)
+		}
+		fmt.Println(p)
+		return 0
+	case "overdue":
+		long, err := l.TakeLongHolds()
+		if err != nil {
+			return fail(1, "%v", err)
+		}
+		for _, h := range long {
+			fmt.Printf("%s held %s past %s (pid %d, id %s)\n", h.Kind, h.Held.Round(time.Second), h.Warn, h.PID, h.ID)
+		}
+		return 0
 	case "status":
 		s, err := l.Status()
 		if err != nil {
 			return fail(1, "%v", err)
 		}
 		now := time.Now().Unix()
-		fmt.Printf("capacity=%d holders=%d waiting=%d\n", l.Capacity, len(s.Holders), len(s.Queue))
+		fmt.Printf("capacity=%d holders=%d waiting=%d\n", l.Cfg.Capacity, len(s.Holders), len(s.Queue))
+		for _, lim := range l.Cfg.Limits {
+			fmt.Printf("limit %s=%d/%d kinds=%s\n", lim.Name, lim.Used(s.Holders), lim.Max, strings.Join(lim.Kinds, ","))
+		}
 		for _, h := range s.Holders {
-			fmt.Printf("holder id=%s kind=%s pid=%d held=%ds\n", h.ID, h.Kind, h.PID, now-h.Since)
+			fmt.Printf("holder id=%s kind=%s pid=%d held=%ds", h.ID, h.Kind, h.PID, now-h.Since)
+			if lh, long := l.IsLong(h); long {
+				fmt.Printf(" LONG warn=%ds", int64(lh.Warn.Seconds()))
+			}
+			fmt.Println()
 		}
 		for i, w := range s.Queue {
 			fmt.Printf("waiter pos=%d id=%s kind=%s pid=%d waiting=%ds\n", i+1, w.ID, w.Kind, w.PID, now-w.Since)
@@ -200,6 +267,34 @@ func run(argv []string) int {
 		return 0
 	}
 	return fail(2, "unknown command %q\n%s", cmd, usage)
+}
+
+// writeLauncher installs <dir>/heavy-slot, a script that runs this checkout's
+// fm-heavy-slot.sh with FM_HOME defaulted to the installing home, so a command
+// started by something without that environment still reaches the same pool and
+// config. Run it from the primary home, never from a disposable worktree.
+func writeLauncher(dir string) (string, error) {
+	root := pathx.CodeRoot()
+	home := os.Getenv("FM_HOME")
+	if home == "" {
+		home = root
+	}
+	entry := filepath.Join(root, "bin", "fm-heavy-slot.sh")
+	if _, err := os.Stat(entry); err != nil {
+		return "", fmt.Errorf("no fm-heavy-slot.sh at %s: %w", entry, err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	body := "#!/bin/sh\n# Generated by fm-heavy-slot.sh launcher; rerun it after moving the checkout.\n" +
+		": \"${FM_HOME:=" + q(home) + "}\"\nexport FM_HOME\nexec " + q(entry) + " \"$@\"\n"
+	p := filepath.Join(dir, "heavy-slot")
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(body), 0o755); err != nil {
+		return "", err
+	}
+	return p, os.Rename(tmp, p)
 }
 
 func acquireFail(err error) int {

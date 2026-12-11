@@ -188,6 +188,13 @@
 #                          alarms, checked at most every 60 s); it warns again
 #                          only after that mount has been clear of the
 #                          threshold by the alarms margin
+#   check: heavy hold long: <jobs>
+#                          a job holding the shared heavy-job pool
+#                          (bin/fm-heavy-slot.sh) ran past its warning age
+#                          from config/heavy-slot (bin/go-pilot/heavy-slot
+#                          overdue, checked at most every 60 s). Each holder is
+#                          reported once machine-wide, by whichever home's
+#                          watcher sees it first; the job is never stopped
 #   check: rejected unauthenticated state checks: <paths>
 #                          unsafe state checks were refused without execution
 #   check: rejected unauthenticated PR poll retirement receipts: <paths>
@@ -4790,6 +4797,19 @@ disk_warning_tick() {
   [ -z "$fresh" ] || wake "check: disk low: $fresh"
 }
 
+# Long-hold warning for the shared heavy-job pool. The helper marks each long
+# holder as it prints it, so a holder is reported once whatever home asks first;
+# nothing is stopped. Nothing runs until the pool binary has been built.
+heavy_hold_tick() {
+  local out
+  out=$(fm_run_timed 10 env FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$SCRIPT_DIR/go-pilot/heavy-slot" overdue 2>/dev/null) || return 0
+  [ -n "$out" ] || return 0
+  out=$(printf '%s' "$out" | tr '\n' ';' | sed 's/;$//; s/;/; /g')
+  fm_wake_append check heavy-hold "check: heavy hold long: $out" || exit 1
+  wake "check: heavy hold long: $out"
+}
+
 # The emergency step of the same opt-in: below the ladder's emergency level it
 # frees the reserve file and, when configured, pauses test processes; both happen
 # inside the helper, before anything here needs to write. One wake per episode:
@@ -4947,6 +4967,11 @@ while :; do
   if [ -e "$CONFIG/disk-thresholds" ] && [ "$(age_of "$STATE/.disk-checked")" -ge 60 ]; then
     touch "$STATE/.disk-checked"
     disk_warning_tick
+  fi
+
+  if [ -x "$SCRIPT_DIR/go-pilot/heavy-slot" ] && [ "$(age_of "$STATE/.heavy-checked")" -ge 60 ]; then
+    touch "$STATE/.heavy-checked"
+    heavy_hold_tick
   fi
 
   # Bearings publishes reconcile asks as local one-shot request files and

@@ -28,6 +28,8 @@ type Entry struct {
 	Kind  string `json:"kind"`
 	PID   int    `json:"pid"`   // process whose liveness keeps the entry
 	Since int64  `json:"since"` // unix seconds the entry was created (waiter) or promoted (holder)
+	// Notified is set once the long-hold notice for this holder was handed out.
+	Notified bool `json:"notified,omitempty"`
 }
 
 // State is the persisted slot state; Queue order is service order.
@@ -38,19 +40,27 @@ type State struct {
 
 // Lock operates on one slot directory.
 type Lock struct {
-	Dir      string
-	Capacity int
-	Poll     time.Duration
-	Alive    func(pid int) bool
-	Now      func() time.Time
+	Dir   string
+	Cfg   Config
+	Poll  time.Duration
+	Alive func(pid int) bool
+	Now   func() time.Time
 }
 
-// New returns a Lock with defaults filled in.
+// New returns a Lock with a plain capacity and no per-kind limits or warnings.
 func New(dir string, capacity int) *Lock {
 	if capacity < 1 {
 		capacity = 1
 	}
-	return &Lock{Dir: dir, Capacity: capacity, Poll: 500 * time.Millisecond, Alive: ProcessAlive, Now: time.Now}
+	return NewWithConfig(dir, Config{Capacity: capacity})
+}
+
+// NewWithConfig returns a Lock that applies cfg.
+func NewWithConfig(dir string, cfg Config) *Lock {
+	if cfg.Capacity < 1 {
+		cfg.Capacity = 1
+	}
+	return &Lock{Dir: dir, Cfg: cfg, Poll: 500 * time.Millisecond, Alive: ProcessAlive, Now: time.Now}
 }
 
 // ProcessAlive reports whether pid names a live process.
@@ -134,6 +144,19 @@ func indexOf(es []Entry, id string) int {
 	return -1
 }
 
+// firstAdmissible returns the queue index of the earliest waiter that may start
+// now, or -1. A waiter held back only by its own kind's limit is passed over so
+// it cannot block other kinds; it keeps its place and goes first the moment its
+// limit and the total have room, so it is never starved.
+func (l *Lock) firstAdmissible(s *State) int {
+	for i, w := range s.Queue {
+		if l.Cfg.Admissible(s.Holders, w.Kind) {
+			return i
+		}
+	}
+	return -1
+}
+
 // Acquire waits in FIFO order for a slot. waiterPID is the calling process
 // (its death drops the queue place); holderPID is the process whose death
 // frees the slot afterwards. timeout <= 0 waits forever. The returned Entry's
@@ -151,9 +174,9 @@ func (l *Lock) Acquire(ctx context.Context, kind string, waiterPID, holderPID in
 			if indexOf(s.Queue, id) < 0 {
 				s.Queue = append(s.Queue, Entry{ID: id, Kind: kind, PID: waiterPID, Since: l.Now().Unix()})
 			}
-			if s.Queue[0].ID == id && len(s.Holders) < l.Capacity {
+			if i := l.firstAdmissible(s); i >= 0 && s.Queue[i].ID == id {
 				h := Entry{ID: id, Kind: kind, PID: holderPID, Since: l.Now().Unix()}
-				s.Queue = s.Queue[1:]
+				s.Queue = append(s.Queue[:i], s.Queue[i+1:]...)
 				s.Holders = append(s.Holders, h)
 				got = &h
 			}
@@ -213,6 +236,36 @@ func (l *Lock) ReleaseByPID(pid int) (int, error) {
 		s.Holders = out
 	})
 	return n, err
+}
+
+// LongHold is a holder that has been running past its warning age.
+type LongHold struct {
+	Entry
+	Held time.Duration
+	Warn time.Duration
+}
+
+// IsLong reports whether e has outlived its kind's warning age.
+func (l *Lock) IsLong(e Entry) (LongHold, bool) {
+	w := l.Cfg.WarnFor(e.Kind)
+	held := l.Now().Sub(time.Unix(e.Since, 0))
+	return LongHold{Entry: e, Held: held, Warn: w}, w > 0 && held >= w
+}
+
+// TakeLongHolds returns the long-held holders whose notice has not gone out yet
+// and marks them, so each holder is reported once across every caller. It never
+// touches the holder's process.
+func (l *Lock) TakeLongHolds() ([]LongHold, error) {
+	var out []LongHold
+	_, err := l.withState(func(s *State) {
+		for i := range s.Holders {
+			if lh, long := l.IsLong(s.Holders[i]); long && !s.Holders[i].Notified {
+				s.Holders[i].Notified = true
+				out = append(out, lh)
+			}
+		}
+	})
+	return out, err
 }
 
 // Status returns the pruned current state.

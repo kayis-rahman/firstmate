@@ -4283,6 +4283,44 @@ The optional local, gitignored `config/jev-quota-guard` holds `key=value` lines;
 
 Each state change (`ok`, `five_hour_low`, `weekly_low`, `daily_share_spent`, `unknown`) writes one line to `state/jev-quota-guard.log` (bounded) and updates `state/jev-quota-guard.json`; `bin/fm-jev-report.sh` shows the current state and the last changes.
 
+## Heavy-job pool (config/heavy-slot)
+
+`bin/fm-heavy-slot.sh` is one machine-wide queue for heavy local jobs (Godot, xcodebuild, an emulator or simulator, gradle, remotion); every home on the machine shares it, and the optional local, gitignored `config/heavy-slot` sets its policy.
+Without the file the pool allows three jobs in total, at most one job of an iPhone-simulator kind (`xcodebuild`, `xctest`, `simulator`, `ios-simulator`), and at most one of an Android-emulator kind (`emulator`, `android-emulator`).
+Any other kind, such as `godot`, `gradle` or `remotion`, shares only the total, so a game test and an Android build run beside an iPhone run.
+
+```
+capacity 3
+limit simulator 1 xcodebuild xctest simulator ios-simulator
+limit emulator 1 emulator android-emulator
+warn 45m
+warn gradle 30m
+warn remotion off
+```
+
+Fields: `capacity <n>` is the total number of jobs.
+`limit <name> <max> <kind>...` caps the jobs whose kind is listed, together, and replaces a built-in limit of the same name or adds a new one.
+`warn <duration>` sets the long-hold age for every kind (default 45 minutes) and `warn <kind> <duration>` one kind's; `off` disables it.
+Lines are whitespace separated and `#` starts a comment.
+`FM_HEAVY_SLOT_CAPACITY` overrides the total and keeps working, so `1` restores one job at a time.
+The file is read from `FM_CONFIG_OVERRIDE`, else `$FM_HOME/config`, else the code checkout's `config/`.
+A malformed file or env value is an error that names the file and line and makes `run`, `acquire`, `status` and `overdue` exit 2 instead of guessing; `release` still works.
+
+Service is first come, first served within every limit.
+A waiter held back only by its own kind's limit keeps its place but lets other kinds behind it start, and it starts first as soon as its limit and the total have room, so it is never starved.
+`bin/fm-heavy-slot.sh status` lists each limit's use and flags a holder past its warning age as `LONG`.
+While the pool binary is built, the watcher checks at most every 60 seconds and queues one `check: heavy hold long: <kind> held <time> past <age> (pid, id)` wake per holder, reported once machine-wide by whichever home's watcher sees it first; the job is never stopped.
+`bin/fm-watch.sh`'s header owns that wake.
+
+### Running a pipeline's test step through the pool
+
+A no-mistakes test step starts its own commands, so the pool only sees them when the command is wrapped.
+`bin/fm-heavy-slot.sh launcher`, run once from the primary home, writes `~/.cache/firstmate/heavy-slot/heavy-slot` (under `FM_HEAVY_SLOT_DIR` when set): a stable script that runs this checkout's `fm-heavy-slot.sh` with `FM_HOME` defaulted to that home, for a caller that cannot know the checkout's path.
+Rerun it after moving the checkout; never run it from a disposable task worktree.
+A project opts in from its own `.no-mistakes.yaml`, which a crewmate edits as ordinary project work: its `test.instructions` tell the test agent to start every Godot, xcodebuild, emulator, gradle or remotion command as `~/.cache/firstmate/heavy-slot/heavy-slot run <kind> -- <command>`, with the same kinds as above.
+A deterministic `commands.test` may use the same prefix where a project's policy allows one; this repository keeps `commands.test` absent.
+A project that has not adopted it stays outside the pool and unlimited, so adoption is follow-up work per project.
+
 ## Disk hygiene thresholds
 
 The free-disk limits form one ladder owned by `bin/fm-disk-limits-lib.sh`, so they cannot drift apart:
