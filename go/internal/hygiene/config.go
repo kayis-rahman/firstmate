@@ -43,12 +43,11 @@ type Settings struct {
 	HistoryMaxAge    int // days Claude and Codex history stays local
 	AgyHistoryMaxAge int // days Antigravity history stays local
 
-	SimulatorKeep     []string // iOS simulator devices erased instead of deleted
-	SimulatorBudgetGB int      // CoreSimulator size the report compares against
-	HeavySlotWaitMin  int      // minutes a sweep under the disk alarm queues for the heavy-job slot; 0 never queues
-	ReserveFile       string   // emergency reserve; "" means <state>/disk-reserve
-	ReserveGB         float64  // 0 means no reserve
-	EmergencyPause    bool     // stop test processes under the emergency level
+	SimulatorBudgetGB int     // CoreSimulator size the report compares against
+	HeavySlotWaitMin  int     // minutes a sweep under the disk alarm queues for the heavy-job slot; 0 never queues
+	ReserveFile       string  // emergency reserve; "" means <state>/disk-reserve
+	ReserveGB         float64 // 0 means no reserve
+	EmergencyPause    bool    // stop test processes under the emergency level
 }
 
 var digits = regexp.MustCompile(`^[0-9]+$`)
@@ -209,10 +208,10 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		bad := fmt.Errorf("%s: invalid line: %s", path, line)
 		switch key {
 		case "simulator-keep":
+			// Accepted and ignored: the sweep never changes a simulator.
 			if val == "" {
 				return s, bad
 			}
-			s.SimulatorKeep = append(s.SimulatorKeep, val)
 			continue
 		case "reserve-gb":
 			n, err := strconv.ParseFloat(val, 64)
@@ -263,9 +262,6 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 	}
 	if s.ReserveFile != "" && !reserveSet {
 		s.ReserveGB = 2
-	}
-	if len(s.SimulatorKeep) == 0 {
-		s.SimulatorKeep = []string{"iPhone 18 Pro", "iPhone 17"}
 	}
 	if len(s.RunnerRoots) == 0 {
 		s.RunnerRoots = []string{"/Volumes/Mac Extd/actions-runner-work"}
