@@ -3,11 +3,13 @@ package hygiene
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -85,23 +87,50 @@ type idleMark struct {
 	Since int64  `json:"since"`
 }
 
-// DaemonIdleFor says how long each process's CPU time has stood still, from the
-// readings of earlier sweeps (prev) and this one. A process is matched by pid and
-// start time; a first sighting, or any CPU movement, restarts its idle time.
+// parseCPU reads ps's cumulative CPU time: [[dd-]hh:]mm:ss[.cc].
+func parseCPU(s string) (time.Duration, bool) {
+	whole, frac, _ := strings.Cut(s, ".")
+	d, ok := parseEtime(whole)
+	if !ok {
+		return 0, false
+	}
+	if frac != "" {
+		n, err := strconv.Atoi(frac)
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		d += time.Duration(n) * time.Second / time.Duration(math.Pow10(len(frac)))
+	}
+	return d, true
+}
+
+// DaemonIdleFor says how long each process has been idle, from the readings of
+// earlier sweeps (prev) and this one. A process is matched by pid and start time.
+// Its baseline is the CPU reading where its idle time began: it stays idle while
+// CPU time grew by less than 1 percent of the time since (background GC and JIT
+// noise); a first sighting, or more growth, restarts the baseline at this reading.
 // marks is what to keep for the next sweep.
 func DaemonIdleFor(prev []idleMark, procs []psProc, now time.Time) (idle map[int]time.Duration, marks []idleMark) {
 	idle = map[int]time.Duration{}
 	for _, p := range procs {
 		start := now.Add(-p.age).Unix()
-		since := now.Unix()
+		mark := idleMark{p.pid, start, p.cpu, now.Unix()}
+		cur, curOK := parseCPU(p.cpu)
 		for _, m := range prev {
-			if d := m.Start - start; m.PID == p.pid && m.CPU == p.cpu && d >= -5 && d <= 5 {
-				since = m.Since
-				break
+			d := m.Start - start
+			if m.PID != p.pid || d < -5 || d > 5 {
+				continue
 			}
+			base, baseOK := parseCPU(m.CPU)
+			elapsed := now.Sub(time.Unix(m.Since, 0))
+			if curOK && baseOK && cur >= base && (cur-base)*100 < elapsed {
+				mark = m
+				mark.Start = start
+			}
+			break
 		}
-		marks = append(marks, idleMark{p.pid, start, p.cpu, since})
-		idle[p.pid] = now.Sub(time.Unix(since, 0))
+		marks = append(marks, mark)
+		idle[p.pid] = now.Sub(time.Unix(mark.Since, 0))
 	}
 	return idle, marks
 }
@@ -157,11 +186,11 @@ func (e *env) gradleReading() (g gradleProcs, idle map[int]time.Duration, err er
 func isIdle(d time.Duration) bool { return d >= daemonIdleWindow }
 
 func notIdleReason(d time.Duration) string {
-	return fmt.Sprintf("not idle for %s yet (CPU time unchanged for %s)", daemonIdleWindow, d.Round(time.Minute))
+	return fmt.Sprintf("not idle for %s yet (CPU time barely moved for %s)", daemonIdleWindow, d.Round(time.Minute))
 }
 
-// sweepGradleDaemons stops the Gradle and Kotlin daemons whose CPU time has not
-// moved for 30 minutes of sweeps, and only while no Gradle build client and no
+// sweepGradleDaemons stops the Gradle and Kotlin daemons whose CPU time has
+// barely moved (under 1 percent growth) for 30 minutes of sweeps, and only while no Gradle build client and no
 // IDE is running. A Gradle
 // daemon is stopped with that version's own gradle --stop, and a Kotlin daemon
 // with SIGTERM; nothing is ever killed with SIGKILL, and a daemon that cannot be

@@ -48,21 +48,23 @@ func TestDaemonIdleFor(t *testing.T) {
 		{2, now.Add(-3 * time.Hour).Add(-40 * time.Minute).Unix(), "1:00.00", now.Add(-40 * time.Minute).Unix()},
 		{3, now.Add(-time.Hour).Add(-5 * time.Minute).Unix(), "0:01.00", now.Add(-5 * time.Minute).Unix()},
 		{4, now.Add(-9 * time.Hour).Unix(), "0:01.00", now.Add(-time.Hour).Unix()},
+		{6, now.Add(-3 * time.Hour).Add(-40 * time.Minute).Unix(), "2:00.00", now.Add(-40 * time.Minute).Unix()},
 	}
 	idle, marks := DaemonIdleFor(prev, []psProc{
 		p(1, 3*time.Hour+40*time.Minute, "0:10.00"), // same CPU: idle since the old mark
-		p(2, 3*time.Hour+40*time.Minute, "1:03.50"), // CPU moved: the clock restarts
+		p(2, 3*time.Hour+40*time.Minute, "1:30.00"), // CPU grew 30s over 40 minutes, above 1 percent: the clock restarts
 		p(3, time.Hour+5*time.Minute, "0:01.00"),    // idle, but only for 5 minutes
 		p(4, 2*time.Hour, "0:01.00"),                // same pid, a different process: new
 		p(5, time.Hour, "0:02.00"),                  // first sighting
+		p(6, 3*time.Hour+40*time.Minute, "2:00.20"), // 0.2s of background noise in 40 minutes: still idle
 	}, now)
-	want := map[int]time.Duration{1: 40 * time.Minute, 2: 0, 3: 5 * time.Minute, 4: 0, 5: 0}
+	want := map[int]time.Duration{1: 40 * time.Minute, 2: 0, 3: 5 * time.Minute, 4: 0, 5: 0, 6: 40 * time.Minute}
 	for pid, d := range want {
 		if idle[pid] != d {
 			t.Errorf("pid %d idle for %s, want %s", pid, idle[pid], d)
 		}
 	}
-	if len(marks) != 5 {
+	if len(marks) != 6 {
 		t.Errorf("marks %+v: only the processes read now are kept", marks)
 	}
 }
@@ -143,7 +145,7 @@ func TestSweepGradleDaemonsFirstSightingAndMovedCPUStay(t *testing.T) {
 	sweepsApart(t, e2, "", "9:99.99") // the Gradle daemon worked in between; the Kotlin daemon did not
 	e2.sweepGradleDaemons()
 	s := out2.String()
-	if !strings.Contains(s, "skip gradle daemon pid=100 version=8.7") || !strings.Contains(s, "not idle for 30m0s yet (CPU time unchanged for 0s)") {
+	if !strings.Contains(s, "skip gradle daemon pid=100 version=8.7") || !strings.Contains(s, "not idle for 30m0s yet (CPU time barely moved for 0s)") {
 		t.Errorf("busy gradle daemon not kept:\n%s", s)
 	}
 	if !strings.Contains(s, "would stop kotlin daemon pid=200") {

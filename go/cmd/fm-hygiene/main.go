@@ -105,7 +105,7 @@
 //	                  tied to a project keeps every project folder. A booted
 //	                  simulator alone keeps nothing, and simulators are never
 //	                  touched.
-//	android build     Gradle and Kotlin daemons whose CPU time stood still for 30
+//	android build     Gradle and Kotlin daemons whose CPU time barely moved for 30
 //	leftovers         minutes of sweeps (tracked in the state folder) are stopped
 //	                  while no Gradle build and no Android Studio, IntelliJ or
 //	                  other IDE client runs: gradle --stop of the
