@@ -2559,6 +2559,36 @@ FIXTURE
   pass "--reemit stays under the hook output cap, keeps the safety lines inline, and points to each bulky section"
 }
 
+test_compact_reemit_prints_survive_list_from_durable_records_only() {
+  local rec root home fakebin compact clear
+  rec=$(new_world survive)
+  IFS='|' read -r root home fakebin <<FIXTURE
+$rec
+FIXTURE
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  printf 'kind=ship\nproject=/p/demo-project\nwindow=fm-ship-a\npr=https://github.com/o/r/pull/7\n' > "$home/state/ship-a.meta"
+  printf 'kind=ship\nproject=/p/other\nwindow=fm-ship-b\n' > "$home/state/ship-b.meta"
+  printf 'working [at=1]: x\nready [at=2]: PR https://github.com/o/r/pull/9 ready\n' > "$home/state/ship-b.status"
+  printf 'needs-decision [at=3] [key=pick-db]: choose the database\n' > "$home/state/ship-a.status"
+
+  compact=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit --source compact)
+  assert_contains "$compact" "SURVIVE LIST" "a compact re-emit dropped the survive list"
+  assert_contains "$compact" "https://github.com/o/r/pull/7" "the survive list lost the pr= URL"
+  assert_contains "$compact" "https://github.com/o/r/pull/9" "the survive list lost the status-reported PR URL"
+  assert_contains "$compact" "[pick-db]" "the survive list lost the open decision"
+  assert_contains "$compact" "ship-b (ship, other)" "the survive list lost a live task"
+  assert_contains "$compact" "data/captain.md" "the survive list lost the captain rules pointer"
+  clear=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit --source clear)
+  assert_not_contains "$clear" "SURVIVE LIST" "a clear re-emit printed the compact-only survive list"
+
+  pass "a compact re-emit prints the survive list from durable records and a clear re-emit does not"
+}
+
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain() {
   local rec root home fakebin network_report reemit sequence generation
   rec=$(new_world reemit)
@@ -3372,6 +3402,7 @@ test_portable_timeout_escalates_term_resistant_process
 test_runtime_bound_leaves_a_healthy_digest_untouched
 test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
+test_compact_reemit_prints_survive_list_from_durable_records_only
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections
 test_reemit_supervision_command_runs_from_a_home_path_with_a_space

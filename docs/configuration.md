@@ -4260,6 +4260,13 @@ Phase 1 runs the local MLX Serve typed-decision API (`/v1/systemone`) in shadow 
 - `bin/fm-decision-api.sh` is fail-open: MLX Serve being down or slow (hard timeout 3 seconds) makes it print nothing and do nothing.
 - Exact request, response, timeout, and logging mechanics live in the header of `bin/fm-decision-api.sh`.
 
+## Shadow failure label (config/failure-label-shadow)
+
+The optional, local, gitignored `config/failure-label-shadow` presence flag opts this home into a record-only label for failed checks.
+- When a ready PR's check degrades, `bin/fm-watch.sh` starts `bin/fm-failure-label.sh shadow` detached and fail-open; it asks the Command Code plan model "infrastructure or environment, or real defect" through `bin/fm-decision-api.sh --mode jev` (quota guard and never-send policy apply) and logs the label beside the `bin/fm-env-cause.sh` verdict to `state/failure-label-shadow.log`.
+- Firstmate records what it later decided with `bin/fm-failure-label.sh decided`, so labels can be compared with outcomes; the label itself never triggers a retry, merge, dismissal, or wake change.
+- Mechanics live in the header of `bin/fm-failure-label.sh`, with coverage in [`tests/fm-failure-label.test.sh`](../tests/fm-failure-label.test.sh).
+
 ## Jev monitoring (config/jev-monitoring)
 
 `config/jev-monitoring` is an optional local, gitignored file with one value: `off`, `watch`, or `act`.

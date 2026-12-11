@@ -5256,6 +5256,9 @@ EOF
           # lock, so a failure between them can only repeat this wake on the
           # next poll, never record a transition nobody was woken for.
           reason="check: PR $url degraded after ready: $out"
+          # Shadow-only failure label (config/failure-label-shadow): detached,
+          # fail-open, and never read back here, so it cannot change this wake.
+          ( "$SCRIPT_DIR/fm-failure-label.sh" shadow --job "$id" --text "$out" >/dev/null 2>&1 & ) || true
           fm_wake_append check "$c" "$reason" || exit 1
           fm_pr_poll_degraded_mark_notified "$STATE" "$id" \
             "$provider" "$host" "$path" "$number" "$degraded_identity" || exit 1

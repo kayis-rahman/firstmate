@@ -81,6 +81,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-spawn.sh`            | Spawn crewmates, scouts, `id=repo` batches, and secondmates on the resolved harness and runtime backend |
 | `fm-model-preflight.sh`  | Pre-launch model health gate backed by free-model-axi: refuses a model whose recorded probe is unhealthy with the exact evidence and the healthiest alternative, warns on a stale snapshot, tolerates an absent advisor, and never changes the model |
 | `fm-slot-claim-lib.sh`   | Single owner of the record scan that finds task records claiming one live working copy, shared by spawn, the session-start `COLLISION` diagnostic, and teardown's exclusivity refusal |
+| `fm-failure-label.sh`  | Shadow-only infrastructure-or-real-defect label for a failed check, logged beside `fm-env-cause.sh` and firstmate's later decision; never changes a wake, retry, merge, or dismissal |
+| `fm-survive-list.sh`   | Deterministic open-PRs, open-decisions, live-tasks, and captain-rules list that a compact session re-emit prints first; durable records only, no model call |
+| `fm-stow-pairs.sh`     | Proposal-only duplicate or out-of-date pair check over `data/learnings.md` and `data/captain.md` for the stow pass; never edits, never proposes captain rules for removal |
 | `fm-env-cause.sh`        | Classify captured failure text into hedged named causes: macOS Local Network privacy for a fresh program's no-route-to-host to a LAN address |
 | [`fm-approval-failover.sh`](../bin/fm-approval-failover.sh) | Save a captain-approved managed-approval fallback and recover a worker after observed defeated bypass |
 | `fm-git-strip-ai-trailers.sh` | Strip known AI commit trailers at commit-msg time and install that hook, plus any forge=external push guard, for a fleet launch |

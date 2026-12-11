@@ -247,6 +247,12 @@ A local skill exists only in this home, so offloading an entry out of `data/capt
    A stale unique fact is never deleted, only archived.
    Do not invent another graduation path.
 
+### Optional pair check
+
+When the captain wants the notes tidied, run `bin/fm-stow-pairs.sh` once; it asks the Command Code plan model fixed-choice pair questions (same, newer version, unrelated) over `data/learnings.md` and `data/captain.md` and prints proposals only.
+Treat each proposal as a lead for the inspect-then-update step above, never as a verdict: nothing is edited, and a `data/captain.md` entry is shown but never proposed for removal.
+A model refusal or outage prints no proposals and costs nothing else.
+
 ## Open-record persistence
 
 The sweep above preserves knowledge; this one preserves the state of work.

@@ -231,6 +231,9 @@
 #             characters) instead of spilling to a saved file whose whole read
 #             would spend the room the compaction just freed. A short RE-EMIT
 #             CUE prints first and says to read pointed files only as needed.
+#             A compact source also prints bin/fm-survive-list.sh's short list
+#             of open PRs, open decisions, live tasks, and the captain-rules
+#             pointer, built from durable records with no model call.
 #
 #   --source  The native session-open source, supplied only by
 #             fm-sessionstart-run.sh. A genuine `startup` that owns the active
@@ -706,6 +709,12 @@ if [ "$REEMIT" -eq 1 ]; then
   printf 'secondmate convergence and liveness, pending remote handoff\n'
   printf 'retry, X-mode artifact writes, and stale Herdr child cleanup - are NOT repeated.\n'
   printf 'Queued wakes ARE still drained: they arrived after startup and are this turn work.\n'
+  # A compaction (not a /clear) drops the in-flight facts a resumed turn needs
+  # most, so the deterministic survive list prints first, ahead of the lock.
+  if [ "$SESSION_SOURCE" = compact ]; then
+    printf '\n'
+    FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-survive-list.sh" 2>/dev/null || true
+  fi
 else
   section "SESSION START - $FM_HOME"
 fi
