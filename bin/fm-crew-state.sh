@@ -12,6 +12,8 @@
 # the pane busy-signature) and reconciles the possibly-stale log against it.
 # A ship `done:` is current-state done only when bin/fm-dod-lib.sh accepts the
 # named head as reachable outside the worker's disposable copy; otherwise blocked.
+# A no-mistakes ship `done:` naming only a commit, with no run, reads blocked as
+# pipeline not started (bin/fm-dod-lib.sh fm_dod_nm_pipeline_not_started).
 #
 # The determinism lives entirely here - run-step / pane / log reads, fixed
 # mapping logic, and terminal passed-run PR detail from bounded evidence only,
@@ -365,6 +367,9 @@ fi
 # a read after it sees the fetched head.
 emit_ship_status_done() {  # [extra-detail]
   local extra=${1:-} reason
+  if fm_dod_nm_pipeline_not_started "$KIND" "$(meta_value mode)" "$LOG_LINE"; then
+    emit blocked status-log "pipeline not started: this done names only a commit, with no PR and no run; steer the worker to run /no-mistakes"
+  fi
   if reason=$(fm_dod_accept_ship_done "$KIND" "$(meta_value mode)" "$WT" "$(meta_value project)" "$LOG_LINE" "$STATE" "$ID" "$META"); then
     emit "done" status-log "$(status_line_note "$LOG_LINE")${extra:+${SEP}$extra}"
   fi

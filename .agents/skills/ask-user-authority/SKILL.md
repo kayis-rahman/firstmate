@@ -52,4 +52,5 @@ Do not relay reviewer labels or gate output as if they settled the decision.
 - Adding continuous frame-by-frame monitoring when the accepted criterion requested checkpoint proof expands the contract and requires the captain.
 - A new finding in the same causal theme requires the captain before another fix round when prior fixes are accreting machinery around a questionable abstraction.
 - A genuinely security-sensitive action requires the captain under the stronger existing boundary even if it is otherwise within scope.
+- A docs-only or no-runtime-surface change that raises the "no live-validatable surface" test finding is firstmate's to decide: skip live validation, keep the static checks, and do not escalate.
 - Complex architecture explicitly requested by the captain stays within scope and does not escalate merely because it is complex.

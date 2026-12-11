@@ -308,15 +308,24 @@ test_moved_branch_without_named_head_is_refused() {
   pass "a moved remote branch that lacks the named head is refused"
 }
 
-test_no_mistakes_prevalidation_done_is_not_gated() {
-  local repo wt
-  repo="$TMP_ROOT/preval-repo"
-  wt="$TMP_ROOT/preval-wt"
-  fm_git_worktree "$repo" "$wt" fm/preval
-  git -C "$wt" commit -q --allow-empty -m 'only in the disposable copy'
-  accept_done ship no-mistakes "$wt" "$repo" 'done: implementation complete' \
-    || fail "no-mistakes pre-validation done: must not require named-head reachability"
-  pass "no-mistakes pre-validation done: is not gated"
+test_no_mistakes_commit_only_done_is_pipeline_not_started() {
+  fm_dod_nm_pipeline_not_started ship no-mistakes 'done: implementation complete' \
+    || fail "no-mistakes done: naming only a commit must read as pipeline not started"
+  fm_dod_nm_pipeline_not_started ship '' 'done [at=1]: committed, no PR yet' \
+    || fail "unregistered-mode done: naming only a commit must read as pipeline not started"
+  ! fm_dod_nm_pipeline_not_started ship no-mistakes 'done: PR https://github.com/o/r/pull/7 checks green' \
+    || fail "a CI-ready done: must not read as pipeline not started"
+  ! fm_dod_nm_pipeline_not_started ship no-mistakes 'done: PR https://gerrit.example.test/c/p/+/5 published for review' \
+    || fail "a published-for-review done: must not read as pipeline not started"
+  ! fm_dod_nm_pipeline_not_started ship direct-PR 'done: implementation complete' \
+    || fail "only no-mistakes mode reads a commit-only done: as pipeline not started"
+  ! fm_dod_nm_pipeline_not_started scout no-mistakes 'done: report written' \
+    || fail "a scout done: is never pipeline not started"
+  ! fm_dod_nm_pipeline_not_started ship no-mistakes 'working: implementing' \
+    || fail "only a done: line reads as pipeline not started"
+  accept_done ship no-mistakes "$TMP_ROOT/none" "$TMP_ROOT/none" 'done: implementation complete' \
+    || fail "the named-head gate must stay out of a no-mistakes commit-only done:"
+  pass "no-mistakes done: naming only a commit reads as pipeline not started"
 }
 
 test_local_only_linked_branch_is_accepted() {
@@ -684,7 +693,7 @@ EOF
 
 test_scout_done_is_not_gated
 test_unpushed_ship_done_is_refused
-test_no_mistakes_prevalidation_done_is_not_gated
+test_no_mistakes_commit_only_done_is_pipeline_not_started
 test_remote_containing_named_head_is_accepted
 test_gate_mirror_only_named_head_is_refused
 test_head_pushed_from_gate_clone_is_accepted_after_refresh

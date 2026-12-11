@@ -8,7 +8,7 @@ metadata:
 
 # Validation supervision
 
-For a no-mistakes ship, trigger validation on the same worker after its implementation commit, using the harness invocation owned by `harness-adapters`.
+A no-mistakes ship worker runs /no-mistakes itself right after its implementation commit (the generated brief says so); when `bin/fm-crew-state.sh` instead reports `pipeline not started` for a commit-only `done:`, steer the same worker to run it, using the harness invocation owned by `harness-adapters`.
 The task worker that starts a no-mistakes run drives the pipeline and owns every `no-mistakes axi run` and `no-mistakes axi respond` call through the next gate or outcome.
 Firstmate never invokes `no-mistakes axi respond` for a crew-owned run.
 `bin/fm-dod-lib.sh` owns the worker-side `--intent` contract.
@@ -20,6 +20,11 @@ The worker then follows `branch_sync.next_action` from structured axi status: us
 Custody recovery settles branch ownership, not content: the worker must replace the obsolete work from the correct pre-invalidation base rather than building on top of the recovered-but-obsolete head, keeping the obsolete run's own pipeline-fix commits out of what gets validated and shipped.
 Apart from that single supported abort, do not hand-edit, commit, restart, or start a second validation run while the obsolete run still owns the branch.
 Once ownership is settled, validate exactly once against that final head so no obsolete or intermediate head is ever treated as authoritative.
+
+When validation fell behind the default branch, the worker brings the latest default branch in only through no-mistakes itself and never force-pushes, merges the default branch into its branch, or hand-rewrites a run's branch.
+While a run is active, leave it to the pipeline's own rebase step.
+Between runs, run `no-mistakes axi sync --check`, then the guarded action `branch_sync.next_action` names (`--recover`, `--keep-local`, or `--adopt-published`), and start a fresh `no-mistakes axi run` (or `no-mistakes rerun`, which inherits intent and base branch) so the new run's rebase step puts the branch on the latest default branch as a linear chain.
+Abort a run only through `no-mistakes axi abort`, as in the supersession sequence above.
 
 The no-mistakes fix agent cannot run local generators such as mflux, so the worker must generate any required asset before or between runs and commit it to the branch rather than leave it to a fix round.
 If a cancelled run's preserved head has vanished and structured status reports `inspect_and_reconcile_manually`, reconcile branch ownership and let the worker continue from its clean local head with a fresh run; never force or delete refs.
