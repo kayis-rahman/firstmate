@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 const (
@@ -39,41 +38,6 @@ func TestClassifyGradle(t *testing.T) {
 	}
 }
 
-func TestDaemonIdleFor(t *testing.T) {
-	now := time.Unix(1_000_000, 0)
-	min := func(n int) int64 { return now.Add(-time.Duration(n) * time.Minute).Unix() }
-	start := func(ageMin int) int64 { return min(ageMin) }
-	p := func(pid int, cpu string) psProc { return psProc{pid: pid, age: 5 * time.Hour, cpu: cpu} }
-	mark := func(pid int, rs ...cpuReading) idleMark { return idleMark{pid, start(300), rs} }
-	prev := []idleMark{
-		mark(1, cpuReading{min(40), "0:10.00"}), // same CPU for 40 minutes
-		mark(2, cpuReading{min(40), "1:00.00"}), // grows 30s over 40 minutes
-		mark(3, cpuReading{min(5), "0:01.00"}),  // no reading 30 minutes old
-		mark(6, cpuReading{min(40), "2:00.00"}), // 0.2s of noise in 40 minutes
-		mark(7, cpuReading{min(600), "10:00.00"}, cpuReading{min(35), "10:30.00"}, cpuReading{min(1), "10:30.00"}), // idle for hours, then a 3 minute burst just now
-		mark(8, cpuReading{min(600), "10:00.00"}, cpuReading{min(35), "10:30.00"}, cpuReading{min(1), "10:30.00"}), // idle for hours, still idle
-		mark(9, cpuReading{min(1440), "10:00.00"}), // last sweep a day ago, build finished a minute ago
-	}
-	idle, marks := DaemonIdleFor(prev, []psProc{
-		p(1, "0:10.00"), p(2, "1:30.00"), p(3, "0:01.00"), p(5, "0:02.00"), p(6, "2:00.20"),
-		p(7, "13:30.00"), p(8, "10:30.50"), p(9, "20:00.00"),
-	}, now)
-	want := map[int]time.Duration{1: 40 * time.Minute, 2: 0, 3: 0, 5: 0, 6: 40 * time.Minute, 7: 0, 8: 35 * time.Minute, 9: 0}
-	for pid, d := range want {
-		if idle[pid] != d {
-			t.Errorf("pid %d idle for %s, want %s", pid, idle[pid], d)
-		}
-	}
-	if len(marks) != 8 {
-		t.Errorf("marks %+v: only the processes read now are kept", marks)
-	}
-	for _, m := range marks {
-		if m.PID == 8 && len(m.Readings) != 3 {
-			t.Errorf("pid 8 readings %+v: the 10 hour old one goes, the judging one and the new one stay", m.Readings)
-		}
-	}
-}
-
 // gradleTable writes a process table with a Gradle daemon (100), a Kotlin daemon
 // (200) and an unrelated process, all of the given age; gradleCPU is the Gradle
 // daemon's CPU time.
@@ -85,22 +49,15 @@ func gradleTable(t *testing.T, age, gradleCPU, extra string) string {
 	return fakeTools(t, row(100, gradleCPU, gradleDaemonCmd)+row(200, "0:20.00", kotlinDaemonCmd)+row(300, "0:01.00", "bash")+extra, "", "bash\n", "")
 }
 
-// sweepsApart runs a first sweep reading, then moves the clock 31 minutes on and
-// lays out the second table; the daemons are 31 minutes older and unchanged
-// unless gradleCPU moved.
-func sweepsApart(t *testing.T, e *env, extra, gradleCPU string) string {
+// sampled lays out the process table with the given extra rows and makes the
+// pause inside the sweep's CPU sample switch the Gradle daemon to laterCPU.
+func sampled(t *testing.T, extra, laterCPU string) string {
 	t.Helper()
-	old := clockNow
-	t.Cleanup(func() { clockNow = old })
-	base := time.Now()
-	clockNow = func() time.Time { return base }
-	e.state = t.TempDir()
-	gradleTable(t, "03:00:00", "0:30.00", "")
-	if _, _, err := e.gradleReading(); err != nil {
-		t.Fatal(err)
-	}
-	clockNow = func() time.Time { return base.Add(31 * time.Minute) }
-	return gradleTable(t, "03:31:00", gradleCPU, extra)
+	old := sampleWait
+	t.Cleanup(func() { sampleWait = old })
+	d := gradleTable(t, "03:00:00", "0:30.00", extra)
+	sampleWait = func() { gradleTable(t, "03:00:02", laterCPU, extra) }
+	return d
 }
 
 // stopStub installs a gradle 8.7 distribution whose --stop records itself in a marker file.
@@ -117,7 +74,7 @@ func stopStub(t *testing.T, e *env) (marker string) {
 
 func TestSweepGradleDaemonsStopsIdleOnes(t *testing.T) {
 	e, out := testEnv(t, true)
-	sweepsApart(t, e, "", "0:30.00")
+	sampled(t, "", "0:30.00")
 	marker := stopStub(t, e)
 	var sent *[][2]int
 	sent = quick(t, func(pid int) bool { return pid == 100 && exists(marker) || pid == 200 && len(*sent) > 0 })
@@ -134,23 +91,13 @@ func TestSweepGradleDaemonsStopsIdleOnes(t *testing.T) {
 	}
 }
 
-func TestSweepGradleDaemonsFirstSightingAndMovedCPUStay(t *testing.T) {
-	e, out := testEnv(t, true)
-	marker := stopStub(t, e)
-	sent := quick(t, func(int) bool { return true })
-	gradleTable(t, "03:00:00", "0:30.00", "")
-	e.state = t.TempDir()
-	e.sweepGradleDaemons() // the first sweep only starts the clock
-	if !strings.Contains(out.String(), "skip gradle daemon pid=100 version=8.7 age=3h0m0s: not idle for 30m0s yet") || exists(marker) || len(*sent) != 0 {
-		t.Fatalf("a daemon seen once was stopped:\n%s", out)
-	}
-	out.Reset()
-	e2, out2 := testEnv(t, false)
-	stopStub(t, e2)
-	sweepsApart(t, e2, "", "9:99.99") // the Gradle daemon worked in between; the Kotlin daemon did not
-	e2.sweepGradleDaemons()
-	s := out2.String()
-	if !strings.Contains(s, "skip gradle daemon pid=100 version=8.7") || !strings.Contains(s, "not idle for 30m0s yet (CPU time barely moved for 0s)") {
+func TestSweepGradleDaemonsMovedCPUStays(t *testing.T) {
+	e, out := testEnv(t, false)
+	stopStub(t, e)
+	sampled(t, "", "9:99.99") // the Gradle daemon worked during the sample; the Kotlin daemon did not
+	e.sweepGradleDaemons()
+	s := out.String()
+	if !strings.Contains(s, "skip gradle daemon pid=100 version=8.7 age=3h0m0s: not idle (its CPU time moved during the sample)") {
 		t.Errorf("busy gradle daemon not kept:\n%s", s)
 	}
 	if !strings.Contains(s, "would stop kotlin daemon pid=200") {
@@ -158,15 +105,22 @@ func TestSweepGradleDaemonsFirstSightingAndMovedCPUStay(t *testing.T) {
 	}
 }
 
+func TestSweepGradleDaemonsToleratesTickNoise(t *testing.T) {
+	e, out := testEnv(t, false)
+	stopStub(t, e)
+	sampled(t, "", "0:30.01") // one 10ms tick of JIT noise
+	e.sweepGradleDaemons()
+	if !strings.Contains(out.String(), "would stop gradle daemon pid=100 version=8.7") {
+		t.Fatalf("a daemon with tick noise only was kept:\n%s", out)
+	}
+}
+
 func TestSweepGradleDaemonsKeepsAVersionWithABusySibling(t *testing.T) {
 	e, out := testEnv(t, true)
 	marker := stopStub(t, e)
 	sent := quick(t, func(int) bool { return true })
-	old := clockNow
-	t.Cleanup(func() { clockNow = old })
-	base := time.Now()
-	clockNow = func() time.Time { return base }
-	e.state = t.TempDir()
+	old := sampleWait
+	t.Cleanup(func() { sampleWait = old })
 	table := func(age, cpuB string) {
 		row := func(pid int, cpu string) string {
 			return "  " + strconv.Itoa(pid) + "     1   " + age + " " + cpu + " " + gradleDaemonCmd + "\n"
@@ -174,11 +128,7 @@ func TestSweepGradleDaemonsKeepsAVersionWithABusySibling(t *testing.T) {
 		fakeTools(t, row(100, "0:30.00")+row(101, cpuB), "", "bash\n", "")
 	}
 	table("03:00:00", "0:10.00")
-	if _, _, err := e.gradleReading(); err != nil {
-		t.Fatal(err)
-	}
-	clockNow = func() time.Time { return base.Add(31 * time.Minute) }
-	table("03:31:00", "0:55.00") // 101 worked since; 100 did not
+	sampleWait = func() { table("03:00:02", "0:55.00") } // 101 worked during the sample; 100 did not
 	e.sweepGradleDaemons()
 	s := out.String()
 	if !strings.Contains(s, "skip gradle daemon pid=100 version=8.7") || !strings.Contains(s, "would also stop the busy daemon pid=101") {
@@ -196,7 +146,7 @@ func TestSweepGradleDaemonsKeptWhileAnIDEOrABuildRuns(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, out := testEnv(t, true)
-			sweepsApart(t, e, tc.extra, "0:30.00")
+			sampled(t, tc.extra, "0:30.00")
 			marker := stopStub(t, e)
 			sent := quick(t, func(int) bool { return true })
 			e.sweepGradleDaemons()
@@ -209,11 +159,11 @@ func TestSweepGradleDaemonsKeptWhileAnIDEOrABuildRuns(t *testing.T) {
 
 func TestSweepGradleDaemonsNeedsACleanStop(t *testing.T) {
 	e, out := testEnv(t, true) // no gradle 8.7 distribution anywhere, and none on the PATH
-	d := sweepsApart(t, e, "", "0:30.00")
+	d := sampled(t, "", "0:30.00")
 	t.Setenv("PATH", d+"/bin:/usr/bin:/bin")
 	sent := quick(t, func(int) bool { return false })
 	e.sweepGradleDaemons()
-	if !strings.Contains(out.String(), "skip gradle daemon pid=100 version=8.7 age=3h31m0s: no gradle 8.7 distribution found to stop it cleanly") {
+	if !strings.Contains(out.String(), "skip gradle daemon pid=100 version=8.7 age=3h0m0s: no gradle 8.7 distribution found to stop it cleanly") {
 		t.Errorf("no reason for the unstoppable daemon:\n%s", out)
 	}
 	for _, s := range *sent {
@@ -282,9 +232,7 @@ func TestSweepGradleCachesDeepAgeAndBusy(t *testing.T) {
 	if !strings.Contains(out.String(), "skip gradle caches "+c+": an IDE may be running a build (pid 401)") {
 		t.Fatalf("caches swept under an IDE:\n%s", out)
 	}
-	// a daemon seen for the first time has not been idle for the window
-	gradleTable(t, "03:00:00", "0:30.00", "")
-	e.state = t.TempDir()
+	sampled(t, "", "9:99.99")
 	out.Reset()
 	e.sweepGradleCaches()
 	if !strings.Contains(out.String(), "skip gradle caches "+c+": a gradle or kotlin daemon is busy (pid 100)") {
