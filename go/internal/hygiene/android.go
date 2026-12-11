@@ -80,12 +80,21 @@ func isIDEClient(cmd string) bool {
 	return false
 }
 
-type idleMark struct {
-	PID   int    `json:"pid"`
-	Start int64  `json:"start"`
-	CPU   string `json:"cpu"`
-	Since int64  `json:"since"`
+type cpuReading struct {
+	At  int64  `json:"at"`
+	CPU string `json:"cpu"`
 }
+
+type idleMark struct {
+	PID      int          `json:"pid"`
+	Start    int64        `json:"start"`
+	Readings []cpuReading `json:"readings"`
+}
+
+const (
+	readingKeep    = 2 * time.Hour
+	readingSpacing = time.Minute
+)
 
 // parseCPU reads ps's cumulative CPU time: [[dd-]hh:]mm:ss[.cc].
 func parseCPU(s string) (time.Duration, bool) {
@@ -104,33 +113,46 @@ func parseCPU(s string) (time.Duration, bool) {
 	return d, true
 }
 
-// DaemonIdleFor says how long each process has been idle, from the readings of
-// earlier sweeps (prev) and this one. A process is matched by pid and start time.
-// Its baseline is the CPU reading where its idle time began: it stays idle while
-// CPU time grew by less than 1 percent of the time since (background GC and JIT
-// noise); a first sighting, or more growth, restarts the baseline at this reading.
-// marks is what to keep for the next sweep.
+// DaemonIdleFor says how long each process has been idle, from the timestamped
+// CPU readings of earlier sweeps (prev) and this one. A process is matched by pid
+// and start time. It is idle when the most recent reading at least 30 minutes old
+// shows CPU growth under 1 percent of the time since (background GC and JIT
+// noise); the idle time is then the age of that reading. With no reading that old,
+// or more growth, it is not idle (0). marks is what to keep for the next sweep:
+// the readings of the last two hours, plus the one idleness was judged against.
 func DaemonIdleFor(prev []idleMark, procs []psProc, now time.Time) (idle map[int]time.Duration, marks []idleMark) {
 	idle = map[int]time.Duration{}
 	for _, p := range procs {
 		start := now.Add(-p.age).Unix()
-		mark := idleMark{p.pid, start, p.cpu, now.Unix()}
-		cur, curOK := parseCPU(p.cpu)
+		var readings []cpuReading
 		for _, m := range prev {
-			d := m.Start - start
-			if m.PID != p.pid || d < -5 || d > 5 {
-				continue
+			if d := m.Start - start; m.PID == p.pid && d >= -5 && d <= 5 {
+				readings = m.Readings
+				break
 			}
-			base, baseOK := parseCPU(m.CPU)
-			elapsed := now.Sub(time.Unix(m.Since, 0))
-			if curOK && baseOK && cur >= base && (cur-base)*100 < elapsed {
-				mark = m
-				mark.Start = start
-			}
-			break
 		}
-		marks = append(marks, mark)
-		idle[p.pid] = now.Sub(time.Unix(mark.Since, 0))
+		cur, curOK := parseCPU(p.cpu)
+		var base *cpuReading
+		for i := range readings {
+			if age := now.Sub(time.Unix(readings[i].At, 0)); age >= daemonIdleWindow && (base == nil || readings[i].At > base.At) {
+				base = &readings[i]
+			}
+		}
+		if base != nil {
+			if b, ok := parseCPU(base.CPU); ok && curOK && cur >= b && (cur-b)*100 < now.Sub(time.Unix(base.At, 0)) {
+				idle[p.pid] = now.Sub(time.Unix(base.At, 0))
+			}
+		}
+		var kept []cpuReading
+		for i := range readings {
+			if now.Sub(time.Unix(readings[i].At, 0)) <= readingKeep || (base != nil && readings[i].At == base.At) {
+				kept = append(kept, readings[i])
+			}
+		}
+		if n := len(kept); n == 0 || now.Sub(time.Unix(kept[n-1].At, 0)) >= readingSpacing {
+			kept = append(kept, cpuReading{now.Unix(), p.cpu})
+		}
+		marks = append(marks, idleMark{p.pid, start, kept})
 	}
 	return idle, marks
 }

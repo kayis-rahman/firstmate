@@ -41,31 +41,35 @@ func TestClassifyGradle(t *testing.T) {
 
 func TestDaemonIdleFor(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
-	p := func(pid int, age time.Duration, cpu string) psProc { return psProc{pid: pid, age: age, cpu: cpu} }
-	// earlier readings: 1 and 2 idle since 40 minutes ago, 3 since 5 minutes ago
+	min := func(n int) int64 { return now.Add(-time.Duration(n) * time.Minute).Unix() }
+	start := func(ageMin int) int64 { return min(ageMin) }
+	p := func(pid int, cpu string) psProc { return psProc{pid: pid, age: 5 * time.Hour, cpu: cpu} }
+	mark := func(pid int, rs ...cpuReading) idleMark { return idleMark{pid, start(300), rs} }
 	prev := []idleMark{
-		{1, now.Add(-3 * time.Hour).Add(-40 * time.Minute).Unix(), "0:10.00", now.Add(-40 * time.Minute).Unix()},
-		{2, now.Add(-3 * time.Hour).Add(-40 * time.Minute).Unix(), "1:00.00", now.Add(-40 * time.Minute).Unix()},
-		{3, now.Add(-time.Hour).Add(-5 * time.Minute).Unix(), "0:01.00", now.Add(-5 * time.Minute).Unix()},
-		{4, now.Add(-9 * time.Hour).Unix(), "0:01.00", now.Add(-time.Hour).Unix()},
-		{6, now.Add(-3 * time.Hour).Add(-40 * time.Minute).Unix(), "2:00.00", now.Add(-40 * time.Minute).Unix()},
+		mark(1, cpuReading{min(40), "0:10.00"}), // same CPU for 40 minutes
+		mark(2, cpuReading{min(40), "1:00.00"}), // grows 30s over 40 minutes
+		mark(3, cpuReading{min(5), "0:01.00"}),  // no reading 30 minutes old
+		mark(6, cpuReading{min(40), "2:00.00"}), // 0.2s of noise in 40 minutes
+		mark(7, cpuReading{min(600), "10:00.00"}, cpuReading{min(35), "10:30.00"}, cpuReading{min(1), "10:30.00"}), // idle for hours, then a 3 minute burst just now
+		mark(8, cpuReading{min(600), "10:00.00"}, cpuReading{min(35), "10:30.00"}, cpuReading{min(1), "10:30.00"}), // idle for hours, still idle
 	}
 	idle, marks := DaemonIdleFor(prev, []psProc{
-		p(1, 3*time.Hour+40*time.Minute, "0:10.00"), // same CPU: idle since the old mark
-		p(2, 3*time.Hour+40*time.Minute, "1:30.00"), // CPU grew 30s over 40 minutes, above 1 percent: the clock restarts
-		p(3, time.Hour+5*time.Minute, "0:01.00"),    // idle, but only for 5 minutes
-		p(4, 2*time.Hour, "0:01.00"),                // same pid, a different process: new
-		p(5, time.Hour, "0:02.00"),                  // first sighting
-		p(6, 3*time.Hour+40*time.Minute, "2:00.20"), // 0.2s of background noise in 40 minutes: still idle
+		p(1, "0:10.00"), p(2, "1:30.00"), p(3, "0:01.00"), p(5, "0:02.00"), p(6, "2:00.20"),
+		p(7, "13:30.00"), p(8, "10:30.50"),
 	}, now)
-	want := map[int]time.Duration{1: 40 * time.Minute, 2: 0, 3: 5 * time.Minute, 4: 0, 5: 0, 6: 40 * time.Minute}
+	want := map[int]time.Duration{1: 40 * time.Minute, 2: 0, 3: 0, 5: 0, 6: 40 * time.Minute, 7: 0, 8: 35 * time.Minute}
 	for pid, d := range want {
 		if idle[pid] != d {
 			t.Errorf("pid %d idle for %s, want %s", pid, idle[pid], d)
 		}
 	}
-	if len(marks) != 6 {
+	if len(marks) != 7 {
 		t.Errorf("marks %+v: only the processes read now are kept", marks)
+	}
+	for _, m := range marks {
+		if m.PID == 8 && len(m.Readings) != 3 {
+			t.Errorf("pid 8 readings %+v: the 10 hour old one goes, the judging one and the new one stay", m.Readings)
+		}
 	}
 }
 
