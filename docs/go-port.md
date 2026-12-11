@@ -48,7 +48,6 @@ Phase 2 applies the helper phase rule above, and within it prefers helpers that 
 
 Next candidates, with the reason each waits:
 
-- `agy-trust`: runs on every Antigravity spawn, but it enforces a trust scope boundary and deserves a dedicated parity review.
 - `jev-mem-guard`: a shell wrapper over Python, so porting it means porting the whole Python tool.
 - `lavish-url`: depends on `bin/fm-lavish-url.py`, which ports with it.
 - `operational-input`: runs constantly, but it is also a sourced library, so it is out of the helper rule.
@@ -167,6 +166,27 @@ Known differences from the shell path:
 - `branch-prompt` judges a whitespace-only include with Go's Unicode whitespace, which matches bash `tr` on macOS but can differ under another locale.
 - Quirks kept as they are, not fixed: `housekeeping` skips process lines with a padded pid and its `apply` branch path keeps the doubled backslashes that make the `.git` check and the dry-run line differ from what the source intends; a fix belongs in a follow-up for both paths together.
 
+### Phase 3: agy-trust
+
+`agy-trust` (`bin/fm-agy-trust.sh` -> `go/cmd/fm-agy-trust`) is ported alone and reviewed against one question: does the Go version trust exactly the same scope and refuse exactly the same inputs.
+It runs on every Antigravity spawn, so the proof is a side-by-side run of the original shell script and the Go version on one case list, over a throwaway `HOME` and throwaway repositories (never the real Antigravity config).
+
+| Tool | Test suite | Shell passes | Go-pilot passes | Go unit tests | Status |
+| --- | --- | --- | --- | --- | --- |
+| agy-trust | `tests/fm-agy-harness.test.sh` (3 trust cases, 9 spawn cases that pre-register through it) | 12 | 12 | 15 | full parity |
+
+`tests/fm-agy-harness.test.sh` aborts at its second case on the porting host in default shell mode too (a copied `bash` under a path with a space does not run), so the 12 cases ran from a copy of the suite whose call list names only the trust-related cases.
+
+The side-by-side run covered 231 cases (usage, linked worktrees spelled through symlinks, relative, `..`, `.`, trailing and doubled slashes, primary checkouts, subdirectories, plain directories, other repositories, bare repositories, a project that is not the worktree's, `HOME` unset, empty, missing, relative, a file, a symlink, or the worktree itself, every store kind and mode, about 60 store contents, git environment variables, `CDPATH`, a stale `PWD`, and secondmate homes with every marker and directory-link shape) on three routes: the Go binary directly, `bin/fm-agy-trust.sh` routed to Go through `config/go-pilot`, and `bin/fm-agy-trust.sh` with no pilot config.
+Exit status, stdout, and the resulting `HOME` tree including the `settings.json` bytes matched on all 693 runs.
+Stderr is byte-identical on 213 of the 231 cases; see the first difference below for the rest.
+
+Known differences from the shell path:
+
+- The 17 cases with a malformed or oddly encoded `settings.json` print the same refusal line and exit status, but the one diagnostic line above it words the parse error itself in Go instead of Node's `JSON.parse` wording; the 18th differs only in the random temporary file name that its permission error quotes.
+- The Go version does not need `node`: the shell version refused with "node is required" when it was missing from `PATH`, and the store is now rewritten by Go code that reproduces `JSON.parse` then `JSON.stringify(value, null, 2)` (key order, number and string spelling, duplicate keys, lone surrogates), checked against Node's own output in the unit tests.
+- When writing the temporary replacement file fails part way, the Go version removes it; the shell version left it behind.
+
 ## Upstream sync check
 
 The 2026-12-04 merge of upstream/main changed no shell script that has a Go port: of the ported and Go-routed scripts, only the comment in `bin/fm-env-lib.sh` differs from upstream, and `go/internal/envx` has no key list to update. The pane-park Go code calls `bin/fm-park.sh` only through `lease`, `triggers` and `resume`, whose contracts are unchanged. Scripts added by upstream appear below as shell.
@@ -189,7 +209,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-agy-process-lib.sh | 32 | sourced | library | shell |
 | bin/fm-agy-rewake.sh | 393 | executed | helper | shell |
 | bin/fm-agy-rules.sh | 73 | executed | helper | shell |
-| bin/fm-agy-trust.sh | 241 | executed | helper | shell |
+| bin/fm-agy-trust.sh | 259 | executed | helper | ported (full parity) |
 | bin/fm-approval-failover.sh | 95 | executed | helper | shell |
 | bin/fm-arm-pretool-check.sh | 219 | executed | helper | shell |
 | bin/fm-ask-freshness.sh | 319 | executed | helper | shell |
