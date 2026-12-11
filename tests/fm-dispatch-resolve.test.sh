@@ -2171,4 +2171,41 @@ assert_contains "$out" 'spendPriority=' "shared_quota false prints quota evidenc
 pass "shared_quota false keeps the unchanged quota-ranked behavior"
 cp "$BASE_RULES" "$RULES"
 
+# --- single-profile short-circuit: no model call, still quota-gated ---------
+jq '.rules |= map(del(.floor, .approval)) | .rules |= map(.use = {harness:"claude",model:"sonnet",effort:"high"})
+  | .default = [{harness:"claude",model:"sonnet",effort:"high"}]' "$BASE_RULES" > "$RULES"
+reset_log
+write_response "$RESPONSE" rule_4 0.2
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
+expect_code 0 "$code" "single-profile rules exit 0"
+assert_contains "$out" '  status: clear' "single-profile rules resolve clear even though the canned answer would be ambiguous"
+assert_contains "$out" "  profile: --harness 'claude' --model 'sonnet' --effort 'high'" "single-profile rules return the one profile"
+assert_absent "$LOG/argv" "single-profile rules never call the model"
+[ -f "$LOG/quota-axi.calls" ] || fail "single-profile rules still read quota-axi"
+pass "every rule and the default naming one profile resolves clear with no model call"
+
+# A single profile that is out of quota is not rubber-stamped.
+jq '.rules |= map(.use = {harness:"claude",model:"sonnet",effort:"high",floor:{scope:"all_models",min_percent:95}})
+  | .default = [{harness:"claude",model:"sonnet",effort:"high",floor:{scope:"all_models",min_percent:95}}]' "$RULES" > "$TMP_ROOT/single-floor.json"
+cp "$TMP_ROOT/single-floor.json" "$RULES"
+reset_log
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
+assert_not_contains "$out" '  status: clear' "single profile under its quota floor is not clear"
+assert_absent "$LOG/argv" "single profile under its floor still makes no model call"
+pass "the single-profile path keeps the profile's own quota floor"
+
+# A rule that requires approval, or a second distinct profile, keeps the model call.
+jq '.rules[0].approval = "captain"' "$RULES" > "$TMP_ROOT/single-approval.json"
+jq 'del(.rules[0].use.floor) | .rules[0].use = {harness:"claude",model:"opus"}' "$RULES" > "$TMP_ROOT/single-two.json"
+for variant in single-approval single-two; do
+  cp "$TMP_ROOT/$variant.json" "$RULES"
+  jq 'del(.rules[].use.floor?) | del(.default[].floor?)' "$RULES" > "$TMP_ROOT/v.json" && cp "$TMP_ROOT/v.json" "$RULES"
+  reset_log
+  write_response "$RESPONSE" rule_4 0.9
+  TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
+  [ -f "$LOG/argv" ] || fail "$variant keeps the model call"
+done
+pass "an approval rule or a differing profile keeps the model call"
+cp "$BASE_RULES" "$RULES"
+
 printf '# all fm-dispatch-resolve tests passed\n'

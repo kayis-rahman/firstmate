@@ -215,7 +215,37 @@ test_over_long_decision_note_is_capped_with_a_marker() {
   pass "an over-long open decision is cut to its per-item budget with the shared truncation marker"
 }
 
+test_standing_captain_hold_collapses_to_a_count_once_presented() {
+  local dir state out
+  dir=$(make_case standing-hold)
+  state="$dir/state"
+  out="$dir/drain.out"
+  printf 'needs-decision [key=captain-hold-parked-1] [at=1796761895]: captain hold parked: waiting on the release date\n' > "$state/parked.status"
+  printf 'needs-decision [key=api-shape]: pick REST or RPC\n' > "$state/live.status"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "first drain with a captain hold failed"
+  grep -F 'parked [key=captain-hold-parked-1]' "$out" >/dev/null || fail "a captain hold was not printed in full the first time it was presented"
+  grep -F 'standing captain hold' "$out" >/dev/null && fail "the first presentation already summarized the hold"
+
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "second drain with an unchanged captain hold failed"
+  grep -F 'parked [key=captain-hold-parked-1]' "$out" >/dev/null && fail "an unchanged captain hold was reprinted in full"
+  grep -F 'OPEN DECISIONS: 1 standing captain hold(s) unchanged since last presented, still open' "$out" >/dev/null \
+    || fail "the unchanged hold was not counted on a summary line: $(cat "$out")"
+  grep -F 'live [key=api-shape]' "$out" >/dev/null || fail "an ordinary open decision was collapsed with the holds"
+
+  FM_STATE_OVERRIDE="$state" FM_OPEN_DECISIONS_FULL=1 "$DRAIN" > "$out" || fail "full-list drain failed"
+  grep -F 'parked [key=captain-hold-parked-1]' "$out" >/dev/null || fail "FM_OPEN_DECISIONS_FULL=1 did not list the standing hold"
+
+  printf 'needs-decision [key=captain-hold-new-1] [at=1796761999]: captain hold new: fresh question\n' > "$state/fresh.status"
+  printf 'needs-decision [key=captain-hold-parked-1] [at=1796761895]: captain hold parked: the date moved\n' >> "$state/parked.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" || fail "drain with a new and a changed hold failed"
+  grep -F 'fresh [key=captain-hold-new-1]' "$out" >/dev/null || fail "a new captain hold was hidden"
+  grep -F 'the date moved' "$out" >/dev/null || fail "a changed captain hold was hidden"
+  pass "an unchanged captain hold counts on one line while new, changed, and ordinary decisions print in full"
+}
+
 test_buried_decision_still_surfaces
+test_standing_captain_hold_collapses_to_a_count_once_presented
 test_over_long_decision_note_is_capped_with_a_marker
 test_explicit_resolution_closes_it
 test_later_unrelated_terminal_line_does_not_close_it

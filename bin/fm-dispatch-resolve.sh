@@ -456,6 +456,20 @@ if [ "$RULE_COUNT" -eq 0 ]; then
   no_rules
 fi
 
+# Single-profile short-circuit: when the rules file is complete (a default and
+# no rule with an approval, a floor, or a confidence floor) and every rule's use
+# and the default name the same one concrete profile, no answer can change the
+# result, so the model call is skipped and a synthetic default answer runs
+# through the same quota and floor gates below.
+SINGLE_PROFILE=$(jq -r '
+  def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
+  (profiles(.default // null)) as $d |
+  ([(.rules // [])[] | profiles(.use)[]] + $d) as $all |
+  if ($d | length) > 0
+    and all((.rules // [])[]; has("approval") == false and has("floor") == false and has("min_confidence") == false)
+    and ($all | map(tojson) | unique | length) == 1
+  then "true" else "false" end' "$RULES") || die "could not inspect the rules file: $RULES_PATH"
+
 RESP_FILE=$(mktemp) || die "mktemp failed"
 QUOTA=$(mktemp) || { rm -f "$RESP_FILE"; die "mktemp failed"; }
 TASK_TEXT=$(mktemp) || { rm -f "$RESP_FILE" "$QUOTA"; die "mktemp failed"; }
@@ -499,101 +513,109 @@ else
   cp "$BRIEF" "$TASK_TEXT" || die "could not read brief: $BRIEF"
 fi
 LAT_MS=null
-command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
-  REQUEST=$(jq -n --rawfile brief "$TASK_TEXT" --arg project "$PROJECT" --arg model "$DISPATCH_MODEL" \
-    --arg none_criterion "$DEFAULT_WHEN" --slurpfile rules "$RULES" '
-    ($rules[0]) as $cfg |
-    ($cfg.rules | to_entries | map({key: ("rule_" + ((.key + 1) | tostring)), value: .value.when}) | from_entries) as $criteria |
-    {
-      model: $model,
-      state: {task: {project: $project, brief: $brief}},
-      questions: {
-        rule: {
-          type: "choice",
-          instructions: "Which ONE dispatch rule best fits `task` (read `task.brief` and `task.project`)? Each option is the rule'"'"'s own matching condition; pick `default` when no rule'"'"'s condition is met, including when a rule'"'"'s own exemption text excludes this task.",
-          criteria: ($criteria + {default: $none_criterion})
-        }
-      }
-    }')
-  # OpenAI's Decisions API takes text input and a named choices array, so the
-  # same state and Choice question are rewritten into its shape.
-  if [ "$DISPATCH_PROVIDER" = openai ]; then
-    BODY=$(jq -c '{
-      model,
-      input: (.state | tojson),
-      questions: [{
-        type: "choice", name: "rule", instructions: .questions.rule.instructions,
-        choices: [.questions.rule.criteria | to_entries[] | {value: .key, description: .value}]
-      }]
-    }' <<<"$REQUEST") || emit_error "could not build the OpenAI request"
-  else
-    BODY=$REQUEST
-  fi
-  never_send_check
-  if [ "$DISPATCH_PROVIDER" = typesafe ]; then
-    fm_jev_quota_gate "$FM_HOME" "$CONFIG" || emit_error "jev quota guard: Command Code quota under its floor or today's share spent"
-  fi
-  T0=$(fm_timing_now_ms)
-  if [ -n "$KEY_PRIVATE" ]; then
-    HTTP=$(printf '%s' "$BODY" | curl --globoff -sS --max-time "$TIMEOUT" -o "$RESP_FILE" -w '%{http_code}' \
-      -X POST "$ENDPOINT" -H 'Content-Type: application/json' \
-      -H @/dev/fd/3 3< <(printf 'Authorization: Bearer %s\n' "$KEY_PRIVATE") \
-      --data-binary @- 2>/dev/null) || HTTP=000
-  else
-    HTTP=$(printf '%s' "$BODY" | curl --globoff -sS --max-time "$TIMEOUT" -o "$RESP_FILE" -w '%{http_code}' \
-      -X POST "$ENDPOINT" -H 'Content-Type: application/json' \
-      --data-binary @- 2>/dev/null) || HTTP=000
-  fi
-  T1=$(fm_timing_now_ms)
-  LAT_MS=$(( T1 - T0 ))
-  if [ "$DISPATCH_PROVIDER" = typesafe ]; then
-    [ "$HTTP" = 200 ] || emit_error "http $HTTP after ${LAT_MS} ms: $(head -c 200 "$RESP_FILE" 2>/dev/null | tr '\n' ' ')"
-  else
-    [ "$HTTP" = 200 ] || emit_error "http $HTTP after ${LAT_MS} ms"
-  fi
-  # Map an OpenAI answer back to the System One shape the shared validation
-  # below checks. A refusal, a missing or duplicated rule answer, or duplicated
-  # option values is not a rule Choice answer. Usage is display-only, so it is
-  # kept only when both token counts are numeric.
-  if [ "$DISPATCH_PROVIDER" = openai ]; then
-    jq -e '
-      (.answers | type) == "array" and
-      (([.answers[] | select(type == "object" and .name == "rule")]) as $rule |
-      ($rule | length) == 1 and $rule[0].type == "choice" and
-      ($rule[0].probabilities | type) == "array" and
-      all($rule[0].probabilities[]; type == "object" and (.value | type) == "string") and
-      ($rule[0].probabilities | map(.value) | length) == ($rule[0].probabilities | map(.value) | unique | length))' \
-      "$RESP_FILE" >/dev/null 2>&1 || emit_error "response is not a rule Choice answer"
-    if ! jq --arg model "$DISPATCH_MODEL" '
-      ([.answers[] | select(type == "object" and .name == "rule")][0]) as $a |
+if [ "$SINGLE_PROFILE" = true ]; then
+  jq -n --slurpfile rules "$RULES" '
+    ($rules[0].rules | to_entries | map({key: ("rule_" + ((.key + 1) | tostring)), value: 0}) | from_entries) as $p |
+    {model: "none (single profile, no model call)",
+     answers: {rule: {type: "choice", choice: "default", confidence: 1, probabilities: ($p + {default: 1})}}}' \
+    > "$RESP_FILE" || emit_error "could not build the single-profile answer"
+else
+  command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
+    REQUEST=$(jq -n --rawfile brief "$TASK_TEXT" --arg project "$PROJECT" --arg model "$DISPATCH_MODEL" \
+      --arg none_criterion "$DEFAULT_WHEN" --slurpfile rules "$RULES" '
+      ($rules[0]) as $cfg |
+      ($cfg.rules | to_entries | map({key: ("rule_" + ((.key + 1) | tostring)), value: .value.when}) | from_entries) as $criteria |
       {
-        model: (if (.model | type) == "string" then .model else $model end),
-        answers: {rule: {
-          choice: $a.choice, confidence: $a.confidence,
-          probabilities: ($a.probabilities | map({key: .value, value: .probability}) | from_entries)
-        }}
-      }
-      + (if (.usage.input_tokens | type) == "number" and (.usage.output_tokens | type) == "number"
-         then {usage: {input_tokens: .usage.input_tokens, output_tokens: .usage.output_tokens}} else {} end)' \
-      "$RESP_FILE" > "$RESP_FILE.mapped" 2>/dev/null || ! mv "$RESP_FILE.mapped" "$RESP_FILE"; then
-      rm -f "$RESP_FILE.mapped"
-      emit_error "response is not a rule Choice answer"
+        model: $model,
+        state: {task: {project: $project, brief: $brief}},
+        questions: {
+          rule: {
+            type: "choice",
+            instructions: "Which ONE dispatch rule best fits `task` (read `task.brief` and `task.project`)? Each option is the rule'"'"'s own matching condition; pick `default` when no rule'"'"'s condition is met, including when a rule'"'"'s own exemption text excludes this task.",
+            criteria: ($criteria + {default: $none_criterion})
+          }
+        }
+      }')
+    # OpenAI's Decisions API takes text input and a named choices array, so the
+    # same state and Choice question are rewritten into its shape.
+    if [ "$DISPATCH_PROVIDER" = openai ]; then
+      BODY=$(jq -c '{
+        model,
+        input: (.state | tojson),
+        questions: [{
+          type: "choice", name: "rule", instructions: .questions.rule.instructions,
+          choices: [.questions.rule.criteria | to_entries[] | {value: .key, description: .value}]
+        }]
+      }' <<<"$REQUEST") || emit_error "could not build the OpenAI request"
+    else
+      BODY=$REQUEST
     fi
-  fi
-jq -e --slurpfile rules "$RULES" '
-    (($rules[0].rules | to_entries | map("rule_" + ((.key + 1) | tostring))) + ["default"] | sort) as $choices |
-    (.answers.rule.choice | type) == "string" and
-    (.answers.rule.confidence | type) == "number" and
-    .answers.rule.confidence >= 0 and .answers.rule.confidence <= 1 and
-    (.answers.rule.probabilities | type) == "object" and
-    ((.answers.rule.probabilities | keys | sort) == $choices) and
-    all(.answers.rule.probabilities[]; type == "number" and . >= 0 and . <= 1) and
-    ((.answers.rule.probabilities | [.[]] | add) as $total | $total >= 0.99 and $total <= 1.01) and
-    ((has("usage") | not) or
-      ((.usage | type) == "object" and
-       (.usage.input_tokens | type) == "number" and
-       (.usage.output_tokens | type) == "number"))' \
-  "$RESP_FILE" >/dev/null 2>&1 || emit_error "response is not a rule Choice answer"
+    never_send_check
+    if [ "$DISPATCH_PROVIDER" = typesafe ]; then
+      fm_jev_quota_gate "$FM_HOME" "$CONFIG" || emit_error "jev quota guard: Command Code quota under its floor or today's share spent"
+    fi
+    T0=$(fm_timing_now_ms)
+    if [ -n "$KEY_PRIVATE" ]; then
+      HTTP=$(printf '%s' "$BODY" | curl --globoff -sS --max-time "$TIMEOUT" -o "$RESP_FILE" -w '%{http_code}' \
+        -X POST "$ENDPOINT" -H 'Content-Type: application/json' \
+        -H @/dev/fd/3 3< <(printf 'Authorization: Bearer %s\n' "$KEY_PRIVATE") \
+        --data-binary @- 2>/dev/null) || HTTP=000
+    else
+      HTTP=$(printf '%s' "$BODY" | curl --globoff -sS --max-time "$TIMEOUT" -o "$RESP_FILE" -w '%{http_code}' \
+        -X POST "$ENDPOINT" -H 'Content-Type: application/json' \
+        --data-binary @- 2>/dev/null) || HTTP=000
+    fi
+    T1=$(fm_timing_now_ms)
+    LAT_MS=$(( T1 - T0 ))
+    if [ "$DISPATCH_PROVIDER" = typesafe ]; then
+      [ "$HTTP" = 200 ] || emit_error "http $HTTP after ${LAT_MS} ms: $(head -c 200 "$RESP_FILE" 2>/dev/null | tr '\n' ' ')"
+    else
+      [ "$HTTP" = 200 ] || emit_error "http $HTTP after ${LAT_MS} ms"
+    fi
+    # Map an OpenAI answer back to the System One shape the shared validation
+    # below checks. A refusal, a missing or duplicated rule answer, or duplicated
+    # option values is not a rule Choice answer. Usage is display-only, so it is
+    # kept only when both token counts are numeric.
+    if [ "$DISPATCH_PROVIDER" = openai ]; then
+      jq -e '
+        (.answers | type) == "array" and
+        (([.answers[] | select(type == "object" and .name == "rule")]) as $rule |
+        ($rule | length) == 1 and $rule[0].type == "choice" and
+        ($rule[0].probabilities | type) == "array" and
+        all($rule[0].probabilities[]; type == "object" and (.value | type) == "string") and
+        ($rule[0].probabilities | map(.value) | length) == ($rule[0].probabilities | map(.value) | unique | length))' \
+        "$RESP_FILE" >/dev/null 2>&1 || emit_error "response is not a rule Choice answer"
+      if ! jq --arg model "$DISPATCH_MODEL" '
+        ([.answers[] | select(type == "object" and .name == "rule")][0]) as $a |
+        {
+          model: (if (.model | type) == "string" then .model else $model end),
+          answers: {rule: {
+            choice: $a.choice, confidence: $a.confidence,
+            probabilities: ($a.probabilities | map({key: .value, value: .probability}) | from_entries)
+          }}
+        }
+        + (if (.usage.input_tokens | type) == "number" and (.usage.output_tokens | type) == "number"
+           then {usage: {input_tokens: .usage.input_tokens, output_tokens: .usage.output_tokens}} else {} end)' \
+        "$RESP_FILE" > "$RESP_FILE.mapped" 2>/dev/null || ! mv "$RESP_FILE.mapped" "$RESP_FILE"; then
+        rm -f "$RESP_FILE.mapped"
+        emit_error "response is not a rule Choice answer"
+      fi
+    fi
+  jq -e --slurpfile rules "$RULES" '
+      (($rules[0].rules | to_entries | map("rule_" + ((.key + 1) | tostring))) + ["default"] | sort) as $choices |
+      (.answers.rule.choice | type) == "string" and
+      (.answers.rule.confidence | type) == "number" and
+      .answers.rule.confidence >= 0 and .answers.rule.confidence <= 1 and
+      (.answers.rule.probabilities | type) == "object" and
+      ((.answers.rule.probabilities | keys | sort) == $choices) and
+      all(.answers.rule.probabilities[]; type == "number" and . >= 0 and . <= 1) and
+      ((.answers.rule.probabilities | [.[]] | add) as $total | $total >= 0.99 and $total <= 1.01) and
+      ((has("usage") | not) or
+        ((.usage | type) == "object" and
+         (.usage.input_tokens | type) == "number" and
+         (.usage.output_tokens | type) == "number"))' \
+    "$RESP_FILE" >/dev/null 2>&1 || emit_error "response is not a rule Choice answer"
+fi
 
 # ---- quota evidence: one quota-axi --json snapshot, skipped entirely under the
 # ---- shared-quota opt-out (a stub keeps the slurpfile contract intact) ---------
