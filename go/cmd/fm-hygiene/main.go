@@ -146,7 +146,7 @@
 //	                  verified, then removed locally. An unmounted share keeps
 //	                  everything. Claude's per-project memory is never touched.
 //
-//	ios simulators   never changed: no device or runtime is erased, deleted, or
+//	ios simulators    never changed: no device or runtime is erased, deleted, or
 //	                  shut down, whatever the config says. Only the CoreSimulator
 //	                  size is shown against simulator-budget-gb.
 //	run copies        no-mistakes worktrees of runs it reports as completed,
