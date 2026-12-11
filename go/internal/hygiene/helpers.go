@@ -83,7 +83,7 @@ func LeakedHelpers(procs []psProc, minAge time.Duration, self int) (reap []psPro
 		if p.pid == self || p.age < minAge || !IsMCPHelper(p.cmd) {
 			continue
 		}
-		if parent, ok := byPID[p.ppid]; ok && !npmExecMCP.MatchString(p.cmd) && !IsMCPHelper(parent.cmd) {
+		if parent, ok := byPID[p.ppid]; ok && p.ppid > 1 && !npmExecMCP.MatchString(p.cmd) && !IsMCPHelper(parent.cmd) {
 			continue // a godot-mcp binary run by hand, not started by the launcher
 		}
 		why := ""

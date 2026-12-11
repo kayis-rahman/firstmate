@@ -57,6 +57,8 @@ func TestLeakedHelpers(t *testing.T) {
 		p(97, 98, 2*day, npm), p(98, 1, 2*day, "claude --dangerously-skip-permissions --add-dir /h/firstmate/state/x.inbox"),
 		// a godot-mcp node run by hand under a plain shell is not the launcher's child: never listed
 		p(93, 94, 2*day, node), p(94, 1, 2*day, "-zsh"),
+		// launchd is in the table: an orphaned node child of a dead launcher is leaked
+		p(1, 0, 30*day, "/sbin/launchd"), p(88, 1, 2*day, node),
 		// another MCP server, however old and orphaned
 		p(92, 1, 9*day, "npm exec @modelcontextprotocol/server-everything-mcp"),
 		// not a helper, however old and orphaned
@@ -67,7 +69,7 @@ func TestLeakedHelpers(t *testing.T) {
 	for _, r := range reap {
 		got = append(got, r.pid)
 	}
-	want := []int{10, 11, 12, 30, 80}
+	want := []int{10, 11, 12, 30, 80, 88}
 	if len(got) != len(want) {
 		t.Fatalf("reap %v, want %v", got, want)
 	}
