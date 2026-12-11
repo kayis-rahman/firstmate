@@ -1,120 +1,29 @@
 package hygiene
 
 import (
-	"encoding/json"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"sort"
-	"strings"
 	"time"
 )
 
-// ---- iOS simulator devices ----
-
-type simDevice struct {
-	Name, UDID, State, Runtime string
-	DataPathSize               int64
-}
+// ---- iOS simulators ----
 
 // testRunProc is a process line that means a simulator test run or Xcode build
 // is live.
 var testRunProc = regexp.MustCompile(`(^|[\s/])(xcodebuild|xctest|XCTRunner)(\s|$)|-Runner\.app/`)
 
-// ParseSimDevices reads "xcrun simctl list devices -j".
-func ParseSimDevices(out []byte) ([]simDevice, error) {
-	var list struct {
-		Devices map[string][]simDevice
-	}
-	if err := json.Unmarshal(out, &list); err != nil {
-		return nil, fmt.Errorf("unreadable simctl list: %w", err)
-	}
-	var devices []simDevice
-	for runtime, ds := range list.Devices {
-		for _, d := range ds {
-			d.Runtime = runtime
-			devices = append(devices, d)
-		}
-	}
-	sort.Slice(devices, func(i, j int) bool {
-		a, b := devices[i], devices[j]
-		return a.Name < b.Name || a.Name == b.Name && a.UDID < b.UDID
-	})
-	return devices, nil
-}
-
-// simulatorsIdle lists the devices, with the reason none may be touched: any
-// booted device, or a live Xcode build or test runner.
-func simulatorsIdle() ([]simDevice, string) {
-	out, err := exec.Command("xcrun", "simctl", "list", "devices", "-j").Output()
-	if err != nil {
-		return nil, fmt.Sprintf("simctl could not list devices: %v", err)
-	}
-	devices, err := ParseSimDevices(out)
-	if err != nil {
-		return nil, err.Error()
-	}
-	for _, d := range devices {
-		if d.State != "Shutdown" {
-			return nil, fmt.Sprintf("%s is %s", d.Name, strings.ToLower(d.State))
-		}
-	}
-	live, err := liveProcessText()
-	if err != nil {
-		return nil, err.Error()
-	}
-	if testRunProc.MatchString(live) {
-		return nil, "xcodebuild or a test runner is running"
-	}
-	return devices, ""
-}
-
-// sweepSimulators deletes the iOS devices outside the keep list and erases the
-// kept ones, only through simctl.
+// sweepSimulators only reports the CoreSimulator size against its budget. It
+// never runs simctl and never changes a simulator device or runtime, whatever
+// the config says: the shared simulators are reused for testing.
 func (e *env) sweepSimulators() {
-	if _, err := exec.LookPath("xcrun"); err != nil {
-		fmt.Fprintln(e.out, "skip simulators: xcrun is not installed")
-		return
-	}
 	store := filepath.Join(e.userHome, "Library", "Developer", "CoreSimulator")
 	size, note := diskBytes(store), ""
 	if size > int64(e.settings.SimulatorBudgetGB)*gb {
 		note = " (over budget)"
 	}
 	fmt.Fprintf(e.out, "CoreSimulator %s size=%s budget=%dGB%s\n", store, human(size), e.settings.SimulatorBudgetGB, note)
-	devices, why := simulatorsIdle()
-	if why != "" {
-		fmt.Fprintf(e.out, "skip simulators: %s\n", why)
-		return
-	}
-	for _, d := range devices {
-		if !strings.Contains(d.Runtime, "SimRuntime.iOS-") {
-			continue
-		}
-		verb, done := "delete", "deleted"
-		if slices.Contains(e.settings.SimulatorKeep, d.Name) {
-			verb, done = "erase", "erased"
-		}
-		label := fmt.Sprintf("simulator %s (%s) size=%s", d.Name, d.UDID, human(d.DataPathSize))
-		if !e.yes {
-			fmt.Fprintf(e.out, "would %s %s\n", verb, label)
-			e.freed += d.DataPathSize
-			continue
-		}
-		// Checked again for each device: a test run can start during the sweep.
-		if _, why := simulatorsIdle(); why != "" {
-			fmt.Fprintf(e.out, "skip %s: %s\n", label, why)
-			continue
-		}
-		if out, err := run(5*time.Minute, "/", "xcrun", "simctl", verb, d.UDID); err != nil {
-			fmt.Fprintf(e.out, "skip %s: simctl %s failed: %s\n", label, verb, strings.TrimSpace(out))
-			continue
-		}
-		fmt.Fprintf(e.out, "%s %s\n", done, label)
-		e.freed += d.DataPathSize
-	}
+	fmt.Fprintln(e.out, "simulators and runtimes are never changed by the sweep")
 }
 
 // ---- no-mistakes run copies ----

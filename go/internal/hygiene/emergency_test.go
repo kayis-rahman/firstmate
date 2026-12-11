@@ -63,11 +63,11 @@ func TestEmergencySettings(t *testing.T) {
 		return LoadSettings(path, "/h", "")
 	}
 	s, err := load("")
-	if err != nil || s.ReserveGB != 0 || s.EmergencyPause || s.SimulatorBudgetGB != 8 || !reflect.DeepEqual(s.SimulatorKeep, []string{"iPhone 18 Pro", "iPhone 17"}) {
+	if err != nil || s.ReserveGB != 0 || s.EmergencyPause || s.SimulatorBudgetGB != 8 {
 		t.Fatalf("defaults: %+v %v", s, err)
 	}
 	s, err = load("reserve-file ~/r\nemergency-pause yes\nsimulator-keep \"iPhone SE\"\nsimulator-budget-gb 12\n")
-	if err != nil || s.ReserveGB != 2 || s.ReserveFile != "/h/r" || !s.EmergencyPause || s.SimulatorBudgetGB != 12 || !reflect.DeepEqual(s.SimulatorKeep, []string{"iPhone SE"}) {
+	if err != nil || s.ReserveGB != 2 || s.ReserveFile != "/h/r" || !s.EmergencyPause || s.SimulatorBudgetGB != 12 {
 		t.Fatalf("set: %+v %v", s, err)
 	}
 	for _, bad := range []string{"reserve-gb lots", "reserve-gb -1", "reserve-gb NaN", "emergency-pause on", "simulator-keep"} {
