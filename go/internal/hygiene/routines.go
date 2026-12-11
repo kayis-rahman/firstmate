@@ -17,6 +17,8 @@ import (
 
 // cleanup runs the routines that sweep --yes acts on and report only plans.
 func (e *env) cleanup() {
+	fmt.Fprintln(e.out, "-- disk pressure --")
+	e.assess()
 	fmt.Fprintln(e.out, "-- runner leftovers --")
 	e.sweepRunners()
 	fmt.Fprintln(e.out, "-- no-mistakes logs and eval --")
@@ -32,8 +34,20 @@ func (e *env) cleanup() {
 	e.sweepSimulators()
 	fmt.Fprintln(e.out, "-- no-mistakes run copies --")
 	e.sweepRunCopies()
+	// The build-cache steps queue for the heavy-job slot when the disk is under its alarm.
+	quiet, release := e.quietWindow()
 	fmt.Fprintln(e.out, "-- xcode derived data --")
-	e.sweepDerivedData()
+	if quiet {
+		e.sweepDerivedData()
+	}
+	fmt.Fprintln(e.out, "-- android build leftovers --")
+	if quiet {
+		e.sweepGradleDaemons()
+		e.sweepGradleCaches()
+	}
+	release()
+	fmt.Fprintln(e.out, "-- leaked helper processes --")
+	e.sweepLeakedHelpers()
 	fmt.Fprintln(e.out, "-- temp build folders --")
 	e.sweepTmpBuilds()
 	fmt.Fprintln(e.out, "-- mounted images --")

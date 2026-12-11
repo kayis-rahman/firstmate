@@ -2574,7 +2574,7 @@ test_other_branch_run_ignored() {
   make_repo_on_branch "$d/wt" fm/feat-g
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-g.meta" "window=fm:fm-feat-g" "worktree=$d/wt" "kind=ship" "harness=claude"
-  printf 'done: implemented, ready to validate\n' > "$d/state/feat-g.status"
+  printf 'done: implemented, ready to validate PR #1\n' > "$d/state/feat-g.status"
   FM_FAKE_AXI_STATUS="$(run_running fm/some-other)"
   FM_FAKE_RUNS_LIST="$(cat <<'EOF'
   running    fm/some-other aaaaaaa  2026-07-02 22:10
@@ -2798,7 +2798,7 @@ test_merged_pr_reads_done_under_captured_meta() {
   pass "recorded merged PR reads done under the fleet snapshot's captured meta"
 }
 
-test_no_mistakes_prevalidation_done_stays_done() {
+test_no_mistakes_commit_only_done_reads_pipeline_not_started() {
   reset_fakes
   local d out
   d=$(new_case preval-done)
@@ -2814,9 +2814,10 @@ test_no_mistakes_prevalidation_done_stays_done() {
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" preval
   out=$(run_crew_state "$d" preval)
-  assert_contains "$out" "state: done" "no-mistakes pre-validation done: remains done"
-  assert_not_contains "$out" "state: blocked" "pre-validation done: must not be the named-head gate"
-  pass "no-mistakes pre-validation done: stays current-state done"
+  assert_contains "$out" "state: blocked" "commit-only no-mistakes done: must be actionable"
+  assert_contains "$out" "pipeline not started" "commit-only no-mistakes done: must name the missing pipeline"
+  assert_not_contains "$out" "state: done" "commit-only no-mistakes done: must not read finished"
+  pass "no-mistakes commit-only done: reads blocked as pipeline not started"
 }
 
 test_moved_remote_branch_without_named_head_is_blocked() {
@@ -3000,7 +3001,7 @@ test_no_run_footer_text_alone_is_not_working() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_BUSY=1
-  printf 'done: stale completion event\n' > "$d/state/feat-h2.status"
+  printf 'done: stale completion event PR #1\n' > "$d/state/feat-h2.status"
   local out; out=$(run_crew_state "$d" feat-h2)
   assert_not_contains "$out" "state: working" "a footer alone must not read working for a converted adapter"
   assert_contains "$out" "state: unknown" "no semantic record -> unknown"
@@ -3383,7 +3384,7 @@ test_single_owner_terminal_declaration_supersedes_stale_decision() {
     fm_write_meta "$d/state/task.meta" "window=fm:fm-task" "worktree=$d/wt" "kind=$kind" "harness=claude"
     for opener in needs-decision blocked; do
       for terminal in 'done' failed; do
-        printf '%s [key=choice]: an earlier decision\n%s: final outcome\nContinuation prose.\n\n' \
+        printf '%s [key=choice]: an earlier decision\n%s: final outcome PR #1\nContinuation prose.\n\n' \
           "$opener" "$terminal" > "$d/state/task.status"
         out=$(run_crew_state "$d" task)
         assert_contains "$out" "state: $terminal" "$kind terminal declaration supersedes stale $opener"
@@ -3531,7 +3532,7 @@ test_dead_window_ignores_stale_status_log() {
   make_repo_on_branch "$d/wt" fm/feat-dead
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-dead.meta" "window=fm:fm-feat-dead" "worktree=$d/wt" "kind=ship"
-  printf 'done: old completion event\n' > "$d/state/feat-dead.status"
+  printf 'done: old completion event PR #1\n' > "$d/state/feat-dead.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_TMUX_MISSING=1
@@ -3578,7 +3579,7 @@ test_no_run_tmux_unreadable_reads_unreachable_not_gone() {
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-tmux-unread.meta" "window=fm:fm-feat-tmux-unread" \
     "worktree=$d/wt" "kind=ship"
-  printf 'done: old completion event\n' > "$d/state/feat-tmux-unread.status"
+  printf 'done: old completion event PR #1\n' > "$d/state/feat-tmux-unread.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_TMUX_UNREADABLE=1
@@ -4547,7 +4548,7 @@ test_live_replacement_run_outranks_a_status_log_done() {
   make_repo_on_branch "$d/wt" fm/feat-s5d
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-s5d.meta" "window=fm:fm-feat-s5d" "worktree=$d/wt" "kind=ship"
-  printf 'done: implementation complete\n' > "$d/state/feat-s5d.status"
+  printf 'done: implementation complete PR #1\n' > "$d/state/feat-s5d.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-s5d)"
   FM_FAKE_RUNS_LIST="  running    fm/feat-s5d f0f0f0f0  $(ledger_stamp_minutes_ago 60)"
   local out; out=$(run_crew_state "$d" feat-s5d)
@@ -4589,7 +4590,7 @@ test_mid_run_done_log_does_not_mask_current_run_failure() {
   make_repo_on_branch "$d/wt" fm/feat-s5c
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-s5c.meta" "window=fm:fm-feat-s5c" "worktree=$d/wt" "kind=ship"
-  printf 'done: implementation complete\n' > "$d/state/feat-s5c.status"
+  printf 'done: implementation complete PR #1\n' > "$d/state/feat-s5c.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-s5c)"
   local short; short=$(git -C "$d/wt" rev-parse --short=8 HEAD)
   FM_FAKE_RUNS_LIST="  failed     fm/feat-s5c ${short}  $(ledger_stamp_minutes_ago 60)"
@@ -4611,7 +4612,7 @@ test_pre_run_done_log_does_not_mask_failed_run() {
   short=$(git -C "$d/wt" rev-parse --short=8 HEAD)
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-s6.meta" "window=fm:fm-feat-s6" "worktree=$d/wt" "kind=ship"
-  printf 'done: implementation complete\n' > "$d/state/feat-s6.status"
+  printf 'done: implementation complete PR #1\n' > "$d/state/feat-s6.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-s6)"
   FM_FAKE_RUNS_LIST="  failed     fm/feat-s6 ${short}  $(ledger_stamp_minutes_ago 60)"
   local out; out=$(run_crew_state "$d" feat-s6)
@@ -6575,7 +6576,7 @@ test_competing_live_runs_report_unknown_with_both_ids() {
   local d=$TMP_ROOT/ambiguous-runs out
   FM_FAKE_AXI_STATUS="$(run_running fm/competing | sed 's/01RUN/01OLD/')"
   FM_FAKE_AXI_STATUS_RUN="$(run_parked fm/competing | sed 's/01RUN/01NEW/')"
-  printf 'done: old completion event\n' > "$d/state/competing.status"
+  printf 'done: old completion event PR #1\n' > "$d/state/competing.status"
   out=$(run_crew_state "$d" competing)
   assert_contains "$out" 'state: unknown' 'two live runs cannot establish exclusive authority'
   assert_contains "$out" '01NEW' 'ambiguity names the newer candidate'
@@ -7103,7 +7104,7 @@ test_codex_resumed_after_done_stays_unknown
 test_codex_unreadable_pane_still_reports_unreachable
 test_other_unclassified_harnesses_keep_unknown_done
 test_merged_pr_reads_done_under_captured_meta
-test_no_mistakes_prevalidation_done_stays_done
+test_no_mistakes_commit_only_done_reads_pipeline_not_started
 test_moved_remote_branch_without_named_head_is_blocked
 test_external_review_done_reads_ready
 test_no_run_busy_pane

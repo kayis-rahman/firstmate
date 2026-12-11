@@ -58,7 +58,17 @@ func (e *env) notifyLowDisk() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, "bash", "-c", script, "_", lib, text)
-	c.Env = append(os.Environ(), "FM_HOME="+e.home, "FM_STATE_OVERRIDE="+e.state, "FM_ROOT_OVERRIDE="+e.root)
+	// The queue must derive from this sweep's own home and state, never from
+	// a stray inherited override that points at another home.
+	var base []string
+	for _, kv := range os.Environ() {
+		switch strings.SplitN(kv, "=", 2)[0] {
+		case "FM_WAKE_QUEUE", "FM_WAKE_QUEUE_LOCK", "STATE":
+			continue
+		}
+		base = append(base, kv)
+	}
+	c.Env = append(base, "FM_HOME="+e.home, "FM_STATE_OVERRIDE="+e.state, "FM_ROOT_OVERRIDE="+e.root)
 	if out, err := c.CombinedOutput(); err != nil {
 		fmt.Fprintf(e.out, "disk alarm: could not notify firstmate: %s\n", strings.TrimSpace(string(out)))
 		return

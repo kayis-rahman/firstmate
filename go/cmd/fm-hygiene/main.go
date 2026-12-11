@@ -92,10 +92,39 @@
 //	                  or closed. Never the default branch or one a worktree has
 //	                  checked out. Remote branches only with
 //	                  --prune-remote-branches, when their PR is merged or closed.
-//	xcode derived     everything inside derived-data-dir (default
+//	xcode derived     each folder inside derived-data-dir (default
 //	data              ~/Library/Developer/Xcode/DerivedData, which must be named
-//	                  DerivedData). Never while a simulator is booted, xcodebuild
-//	                  or a test runner runs, or a process names a path inside it.
+//	                  DerivedData), judged on its own. A project folder stays while
+//	                  a running xcodebuild works on its project (the -project or
+//	                  -workspace it names, or its working folder, against the
+//	                  folder's info.plist WorkspacePath), while a process names a
+//	                  path inside it, and while it changed within
+//	                  scratch-idle-minutes (30 under deep pressure). The shared
+//	                  caches and folders without a readable info.plist stay while
+//	                  any Xcode build or test runner runs; a run that cannot be
+//	                  tied to a project keeps every project folder. A booted
+//	                  simulator alone keeps nothing, and simulators are never
+//	                  touched.
+//	android build     Gradle and Kotlin daemons whose CPU time does not advance
+//	leftovers         over a 2-second sample within the sweep are stopped
+//	                  while no Gradle build and no Android Studio, IntelliJ or
+//	                  other IDE client runs: gradle --stop of the
+//	                  daemon's own version, SIGTERM for Kotlin, never SIGKILL. In
+//	                  ~/.gradle/caches, build-cache files, transforms-* and jars-*
+//	                  entries, and per-version caches unchanged for 30 days (7
+//	                  under deep pressure) are removed while no build or IDE runs and
+//	                  no daemon's CPU time advances during the sample;
+//	                  modules-2 and wrapper/ are never touched.
+//	leaked helpers    the npm exec @coding-solo/godot-mcp launcher and its sh and
+//	                  node children, older than 24 hours with no live agent, app,
+//	                  multiplexer, or firstmate process above them, get SIGTERM.
+//	disk pressure     sweep and report first print "pressure:" for / against the
+//	                  alarm and the spawn floor (min-disk-gb in
+//	                  config/lane-capacity). Under the alarm, the DerivedData and
+//	                  Android steps queue for the heavy-job slot
+//	                  (bin/fm-heavy-slot.sh acquire, at most
+//	                  heavy-slot-wait-minutes) and are skipped when it stays busy;
+//	                  under the floor they also use the tighter limits above.
 //	temp build        folders directly under tmp-root (default /private/tmp)
 //	folders           holding Xcode, Gradle, or Cargo build output, and
 //	                  puppeteer_dev_chrome_profile-* profiles, when idle for
@@ -145,8 +174,8 @@
 //	hygiene           runner-work-root, archive-dir, evidence-dir,
 //	                  evidence-max-age-days, scratch-root, scratch-idle-minutes,
 //	                  tmp-root, derived-data-dir, no-mistakes-worktrees-dir,
-//	                  simulator-keep, simulator-budget-gb, reserve-gb,
-//	                  reserve-file, emergency-pause
+//	                  simulator-keep, simulator-budget-gb, heavy-slot-wait-minutes,
+//	                  reserve-gb, reserve-file, emergency-pause
 //	hygiene-keep      one path per line that sweep never touches
 //
 // The disk-limit ladder behind the alarm default and the emergency level is owned by

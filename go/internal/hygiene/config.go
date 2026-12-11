@@ -45,6 +45,7 @@ type Settings struct {
 
 	SimulatorKeep     []string // iOS simulator devices erased instead of deleted
 	SimulatorBudgetGB int      // CoreSimulator size the report compares against
+	HeavySlotWaitMin  int      // minutes a sweep under the disk alarm queues for the heavy-job slot; 0 never queues
 	ReserveFile       string   // emergency reserve; "" means <state>/disk-reserve
 	ReserveGB         float64  // 0 means no reserve
 	EmergencyPause    bool     // stop test processes under the emergency level
@@ -174,6 +175,7 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		AgyHistoryMaxAge: 7,
 
 		SimulatorBudgetGB: 8,
+		HeavySlotWaitMin:  10,
 	}
 	reserveSet := false
 	days := map[string]*int{
@@ -185,6 +187,7 @@ func LoadSettings(path, home, nmHome string) (Settings, error) {
 		"history-max-age-days":             &s.HistoryMaxAge,
 		"antigravity-history-max-age-days": &s.AgyHistoryMaxAge,
 		"simulator-budget-gb":              &s.SimulatorBudgetGB,
+		"heavy-slot-wait-minutes":          &s.HeavySlotWaitMin,
 	}
 	lines, err := configLines(path)
 	if err != nil {

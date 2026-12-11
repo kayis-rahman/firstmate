@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,9 +40,11 @@ type env struct {
 	projects                  string // folder of project clones
 	yes, builds, pruneRemote  bool
 	freed                     int64
-	oldDays                   int      // an unlanded slot idle this many days is archived, then removed
-	cwds                      []string // working folders of live processes, read once by lsof
-	floorBytes                int64    // replaces the archive free-space floor when set (tests)
+	oldDays                   int                              // an unlanded slot idle this many days is archived, then removed
+	cwds                      []string                         // working folders of live processes, read once by lsof
+	floorBytes                int64                            // replaces the archive free-space floor when set (tests)
+	freeFn                    func(mount string) (int64, bool) // replaces the free-space reader when set (tests)
+	level                     level                            // how short of room the internal volume was when the cleanup routines started
 }
 
 // Main runs one fm-hygiene command and returns its exit status.
@@ -164,23 +167,26 @@ func codeRoot(getenv func(string) string) string {
 	return filepath.Dir(filepath.Dir(dir))
 }
 
-// ladder is the free-disk limits in whole GB. bin/fm-disk-limits-lib.sh owns
-// them (shared with bin/fm-capacity.sh), so it is asked rather than
+// ladder is the free-disk limits in whole GB; floor is the spawn floor
+// (min-disk-gb in config/lane-capacity), under which a sweep goes deep.
+// bin/fm-disk-limits-lib.sh owns them (shared with bin/fm-capacity.sh), so it is asked rather than
 // reimplemented here.
-type ladder struct{ alarm, emergency, kept int64 }
+type ladder struct{ alarm, emergency, kept, floor int64 }
 
 func diskLadder(root, config string) (l ladder, err error) {
 	if root == "" {
 		return l, errors.New("cannot find bin/fm-disk-limits-lib.sh: set FM_ROOT_OVERRIDE or run from bin/go-pilot")
 	}
 	lib := filepath.Join(root, "bin", "fm-disk-limits-lib.sh")
-	out, err := exec.Command("bash", "-c", ". \"$1\" && fm_disk_alarm_gb \"$2\" && echo && fm_disk_emergency_gb && echo && printf %s \"$FM_DISK_KEPT_MIN_GB\"", "bash", lib, config).Output()
+	out, err := exec.Command("bash", "-c", ". \"$1\" && fm_disk_alarm_gb \"$2\" && echo && fm_disk_emergency_gb && echo && printf %s \"$FM_DISK_KEPT_MIN_GB\" && echo && fm_disk_spawn_floor_gb \"$2\"", "bash", lib, config).Output()
 	if err != nil {
 		return l, fmt.Errorf("cannot derive the disk limits from %s: %v", lib, err)
 	}
-	if n, err := fmt.Sscan(string(out), &l.alarm, &l.emergency, &l.kept); err != nil || n != 3 {
+	var floor float64
+	if n, err := fmt.Sscan(string(out), &l.alarm, &l.emergency, &l.kept, &floor); err != nil || n != 4 {
 		return l, fmt.Errorf("%s gave no disk limits: %q", lib, strings.TrimSpace(string(out)))
 	}
+	l.floor = int64(math.Ceil(floor)) // a fractional floor rounds up, like the alarm
 	return l, nil
 }
 

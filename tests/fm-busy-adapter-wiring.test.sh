@@ -647,9 +647,11 @@ test_claude_hooks_semantic_lifecycle() {
   settings="$WT_DIR/.claude/settings.local.json"
   assert_present "$settings" "claude spawn did not write hook settings"
   jq -e . "$settings" >/dev/null || fail "claude hook settings are not valid JSON"
-  for ev in UserPromptSubmit Stop StopFailure SessionEnd; do
+  for ev in UserPromptSubmit Stop StopFailure SessionEnd PreToolUse; do
     jq -e ".hooks[\"$ev\"]" "$settings" >/dev/null || fail "claude hook settings lack $ev"
   done
+  jq -e '.hooks.PreToolUse[0] | .matcher == "Bash" and (.hooks[0].command | contains("fm-kill-guard.sh"))' "$settings" >/dev/null \
+    || fail "claude hook settings must register the kill guard on Bash"
 
   out=$(classify claude "$id" "$state")
   [ "$out" = "busy fm-spawn" ] || fail "seed after spawn must be 'busy fm-spawn', got '$out'"
