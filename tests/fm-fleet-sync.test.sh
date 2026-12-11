@@ -495,6 +495,39 @@ test_single_project_unresolvable_name_still_skips() {
   pass "single-project form leaves a genuinely bad name unresolved"
 }
 
+test_single_project_by_registered_product_name_resolves_to_clone_folder() {
+  local home out
+  home=$(new_home)
+  build_pair "$home" synapse >/dev/null
+  advance_origin "$home" synapse C1
+  mkdir -p "$home/data"
+  printf -- '%s\n' '- synapse [no-mistakes] - Wool (formerly Synapse): privacy-first GTD app (added 2026-11-03)' \
+    '- other [no-mistakes] - Other thing (added 2026-11-04)' > "$home/data/projects.md"
+
+  out=$(run_sync "$home" "wool")
+
+  assert_contains "$out" "synapse: synced" "a registered product name syncs the clone folder it is registered under"
+  assert_not_contains "$out" "not a directory" "a registered product name is not reported as a missing directory"
+  out=$(run_sync "$home" "nothing")
+  assert_contains "$out" "skipped: not a directory" "a name no registry entry opens with still skips"
+  pass "single-project form resolves a registered product name to its clone folder"
+}
+
+test_registered_product_name_never_overrides_or_guesses() {
+  local home out
+  home=$(new_home)
+  build_pair "$home" alpha >/dev/null
+  build_pair "$home" beta >/dev/null
+  mkdir -p "$home/data"
+  printf -- '%s\n' '- alpha [no-mistakes] - Shared (formerly A): one (added 2026-11-03)' \
+    '- beta [no-mistakes] - Shared (formerly B): two (added 2026-11-04)' > "$home/data/projects.md"
+
+  out=$(run_sync "$home" "shared")
+
+  assert_contains "$out" "skipped: not a directory" "an ambiguous registered name syncs neither clone"
+  pass "an ambiguous registered product name is never guessed"
+}
+
 test_whole_fleet_form() {
   local home behind current out
   home=$(new_home)
@@ -927,6 +960,8 @@ test_single_project_by_bare_name_ignores_cwd_shadow
 test_single_project_by_projects_relative_name_resolves
 test_single_project_by_projects_relative_name_ignores_cwd_shadow
 test_single_project_unresolvable_name_still_skips
+test_single_project_by_registered_product_name_resolves_to_clone_folder
+test_registered_product_name_never_overrides_or_guesses
 test_whole_fleet_form
 test_fast_forward_temp_file_failure_is_reported_and_run_continues
 test_bootstrap_relays_recovered_and_stuck

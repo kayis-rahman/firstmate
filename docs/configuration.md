@@ -2613,6 +2613,12 @@ bin/fm-dispatch-resolve.sh data/<id>/brief.md --project <name>        # TOON blo
 
 Firstmate invokes the resolve path directly after writing the brief, without a preflight; the absent-key off line is handled exactly like every other non-clear outcome.
 
+**Single-profile short-circuit**
+
+When the rules file has a `default`, no rule declares `approval`, `floor`, or `min_confidence`, and every rule's `use` and the `default` name the same one concrete profile, no model answer could change the result, so the tool makes no model call and no never-send check, and resolves a synthetic default answer through the same quota evidence and profile `floor` gates below.
+The outcome is `clear` with that profile unless its own floor or quota evidence says otherwise.
+Any rule that differs, declares approval or a floor, or a missing default keeps the model call exactly as described here.
+
 **What the model receives**
 
 When on and at least one rule exists, the tool sends the project name and the brief's task-specific text as state and asks one Choice question whose options are every rule's `when` plus the fixed neutral option for no matching rule; the model never sees quota, catalogs, `why`, `use`, approvals, or confidence floors.

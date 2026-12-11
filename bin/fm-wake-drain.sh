@@ -496,11 +496,24 @@ EOF
 # appended to each task's status log since the LAST drain, not that log's whole
 # lifetime, while still never dropping an old buried decision (see
 # fm-classify-lib.sh's "incremental (cursor-backed) open-decisions fold").
+# Standing captain holds: a decision that fm-captain-hold.sh relayed (its key
+# starts with `captain-hold-`) and that is byte-for-byte what an earlier drain
+# already presented is counted on one summary line instead of reprinted, so the
+# parked and deferred holds do not bury a new decision. Nothing is dropped or
+# closed: a new or changed decision, and any hold the byte cap pushed out of an
+# earlier drain, still prints in full, and FM_OPEN_DECISIONS_FULL=1 prints every
+# open decision as before. The presented set is the one-checksum-per-line file
+# $STATE/.open-decisions-presented, replaced only by commit_open_decisions_presented
+# after the section reached stdout, so a failed presentation re-prints next drain.
 # Bounded and silent: prints nothing when no decision is open, which is the
 # common case.
+OPEN_DECISIONS_PRESENTED_NEXT=
 print_open_decisions_section() {
   local snapshot=${1:-} open task key verb note line item_bytes=220 global_bytes=4000
-  local output='' used=0 shown=0 omitted=0 bytes
+  local output='' used=0 shown=0 omitted=0 bytes standing=0 sum known presented_file
+  presented_file="$STATE/.open-decisions-presented"
+  known=$(cat "$presented_file" 2>/dev/null || true)
+  OPEN_DECISIONS_PRESENTED_NEXT=
 
   if [ -n "$snapshot" ]; then
     open=$(scan_open_decisions_snapshot "$STATE" "$snapshot") || return 1
@@ -511,6 +524,18 @@ print_open_decisions_section() {
 
   while IFS=$(printf '\t') read -r task key verb note; do
     [ -n "$task" ] || continue
+    sum=$(printf '%s\t%s\t%s\t%s' "$task" "$key" "$verb" "$note" | cksum)
+    sum=${sum%% *}
+    case "$key" in
+      captain-hold-*)
+        if [ "${FM_OPEN_DECISIONS_FULL:-}" != 1 ] && printf '%s\n' "$known" | grep -qxF "$sum"; then
+          standing=$((standing + 1))
+          OPEN_DECISIONS_PRESENTED_NEXT="$OPEN_DECISIONS_PRESENTED_NEXT$sum
+"
+          continue
+        fi
+        ;;
+    esac
     # State the folded key on EVERY entry, "default" included. This section's
     # own hint asks the operator to pass that key to fm-send, and the note is
     # unedited worker prose that may itself carry a "[key=...]" token the key
@@ -534,16 +559,22 @@ print_open_decisions_section() {
 "
     used=$((used + bytes))
     shown=$((shown + 1))
+    OPEN_DECISIONS_PRESENTED_NEXT="$OPEN_DECISIONS_PRESENTED_NEXT$sum
+"
   done <<EOF
 $open
 EOF
 
-  [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || return 0
+  [ "$shown" -gt 0 ] || [ "$omitted" -gt 0 ] || [ "$standing" -gt 0 ] || return 0
   printf 'OPEN DECISIONS (still open, folded from the durable status logs - not just the latest line):\n' || return 1
   printf '%s' "$output" || return 1
   if [ "$omitted" -gt 0 ]; then
     printf 'OPEN DECISIONS: %d more omitted (byte cap)\n' "$omitted" || return 1
   fi
+  if [ "$standing" -gt 0 ]; then
+    printf 'OPEN DECISIONS: %d standing captain hold(s) unchanged since last presented, still open (FM_OPEN_DECISIONS_FULL=1 lists them)\n' "$standing" || return 1
+  fi
+  [ "$shown" -gt 0 ] || return 0
   # Answerer-closes hint, printed at exactly the moment an answer gets written:
   # the send that answers a listed decision also closes it, so closure never
   # depends on the busy worker writing a matching resolved line (contract:
@@ -814,6 +845,22 @@ print_status_sections() {
     return 1
   fi
   rm -f -- "$prepared"
+  commit_open_decisions_presented
+}
+
+# Replace the presented set after the OPEN DECISIONS section reached stdout. A
+# section that printed nothing (no decision open) clears it, so a hold that
+# closes and later reopens identically is presented in full again.
+commit_open_decisions_presented() {
+  local file="$STATE/.open-decisions-presented" tmp
+  if [ -z "$OPEN_DECISIONS_PRESENTED_NEXT" ] && [ ! -e "$file" ]; then return 0; fi
+  tmp=$(mktemp "$STATE/.open-decisions-presented.tmp.XXXXXX") || return 0
+  if printf '%s' "$OPEN_DECISIONS_PRESENTED_NEXT" > "$tmp"; then
+    mv -f -- "$tmp" "$file" || rm -f -- "$tmp"
+  else
+    rm -f -- "$tmp"
+  fi
+  return 0
 }
 
 print_status_presentation() {  # [<deduped-raw-rows>]

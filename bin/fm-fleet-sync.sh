@@ -37,6 +37,10 @@
 # falling back to an explicit path. Example: from anywhere,
 # `fm-fleet-sync.sh dotfiles-private` syncs just that one clone, same as
 # passing its full projects/dotfiles-private path.
+# A bare name with no clone folder of that name also resolves through the project
+# registry (data/projects.md) when exactly one entry's description opens with it,
+# so `fm-fleet-sync.sh wool` syncs the clone registered as synapse ("Wool
+# (formerly Synapse): ..."); see registry_clone_for_name.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -115,9 +119,43 @@ resolve_project_arg() {
         printf '%s\n' "$arg"
         return 0
       fi
+      if candidate=$(registry_clone_for_name "$arg") && [ -d "$PROJECTS/$candidate" ]; then
+        printf '%s\n' "$PROJECTS/$candidate"
+        return 0
+      fi
       ;;
   esac
   printf '%s\n' "$arg"
+}
+
+# registry_clone_for_name <name>: a project is often called by its product name
+# while its registry key and clone folder keep an older one (the registry line
+# "- synapse [...] - Wool (formerly Synapse): ..." is cloned at projects/synapse).
+# When no clone folder has the given name, print the one registry key whose
+# description opens with that name (case-insensitive, up to the first " (" or
+# ":"), which is also the folder name. Prints nothing and fails unless exactly
+# one entry matches, so an ambiguous or unregistered name still reaches the
+# existing "not a directory" skip.
+registry_clone_for_name() {
+  local reg="${FM_DATA_OVERRIDE:-$FM_HOME/data}/projects.md" keys
+  [ -r "$reg" ] || return 1
+  keys=$(awk -v want="$1" '
+    BEGIN { want = tolower(want) }
+    /^- / {
+      line = substr($0, 3)
+      cut = index(line, " - ")
+      if (cut == 0) next
+      head = substr(line, 1, cut - 1)
+      desc = substr(line, cut + 3)
+      br = index(head, " [")
+      key = br ? substr(head, 1, br - 1) : head
+      lead = desc
+      if (p = index(lead, " (")) lead = substr(lead, 1, p - 1)
+      if (p = index(lead, ":")) lead = substr(lead, 1, p - 1)
+      if (tolower(lead) == want) print key
+    }' "$reg") || return 1
+  [ -n "$keys" ] && [ "$(printf '%s\n' "$keys" | wc -l)" -eq 1 ] || return 1
+  printf '%s\n' "$keys"
 }
 
 default_branch() {
