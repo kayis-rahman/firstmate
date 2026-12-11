@@ -36,7 +36,7 @@ pass "waiters are served first come, first served"
 
 # Exit code and no overlap with concurrent runs.
 : >"$TMP/log"
-for i in 1 2 3 4 5 6; do
+for _ in 1 2 3 4 5 6; do
   "$SLOT" run job -- sh -c "echo start >>'$TMP/log'; sleep 0.15; echo end >>'$TMP/log'" &
 done
 wait
