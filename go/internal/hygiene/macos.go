@@ -38,62 +38,6 @@ var (
 	mountLine = regexp.MustCompile("^\\S+ on (.+?) (?:\\(|type )")
 )
 
-// ---- Xcode DerivedData ----
-
-// derivedBusy says why DerivedData must stay for now: the simulator busy check,
-// or a process that names something inside it (an Xcode window build, an app run
-// from it). "" when nothing is using it.
-func derivedBusy(root string) string {
-	if _, why := simulatorsIdle(); why != "" {
-		return why
-	}
-	live, err := liveProcessText()
-	if err != nil {
-		return err.Error()
-	}
-	for _, p := range []string{root, resolved(root)} {
-		if strings.Contains(live, p+string(filepath.Separator)) {
-			return "a process uses it"
-		}
-	}
-	return ""
-}
-
-// sweepDerivedData empties DerivedData, which Xcode rebuilds: every project
-// folder, cache and file in it.
-func (e *env) sweepDerivedData() {
-	root := e.settings.DerivedDataDir
-	list, _ := os.ReadDir(root)
-	if len(list) == 0 {
-		return
-	}
-	// Everything inside goes, so a mistyped setting must not point anywhere else.
-	if filepath.Base(root) != "DerivedData" {
-		fmt.Fprintf(e.out, "skip derived data %s: not a folder named DerivedData\n", root)
-		return
-	}
-	fmt.Fprintf(e.out, "DerivedData %s size=%s\n", root, human(diskBytes(root)))
-	if why := derivedBusy(root); why != "" {
-		fmt.Fprintf(e.out, "skip derived data %s: %s\n", root, why)
-		return
-	}
-	for _, d := range list {
-		p := filepath.Join(root, d.Name())
-		if e.keep.Blocks(p) {
-			fmt.Fprintf(e.out, "skip derived data %s: kept by keep list\n", p)
-			continue
-		}
-		// Checked again for each entry: a build can start during the sweep.
-		if e.yes {
-			if why := derivedBusy(root); why != "" {
-				fmt.Fprintf(e.out, "skip derived data %s: %s\n", p, why)
-				continue
-			}
-		}
-		e.drop("derived data", p, filepath.Join(e.settings.ArchiveDir, "videos", "derived-data", d.Name()))
-	}
-}
-
 // ---- build folders left in the temp folder ----
 
 func fileHas(p, sub string) bool {

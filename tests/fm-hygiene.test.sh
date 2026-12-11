@@ -55,11 +55,20 @@ printf 'run:\n  id: "%s"\n  status: %s\n' "$4" "$status"
 SH
 cat > "$tmp/stubs/ps" <<SH
 #!/usr/bin/env bash
+# The structured form (pid ppid etime cputime command) carries the processes the build-cache and helper routines read.
+case "\$*" in *etime=*)
+  [ ! -e "$tmp/xcodebuild" ] || echo "4242 1 00:10 0:01.00 /usr/bin/xcodebuild -project $HOME/proj/Real.xcodeproj -scheme X"
+  [ ! -e "$tmp/xcodeloose" ] || echo "4243 1 00:10 0:01.00 /usr/bin/xcodebuild test -scheme X"
+  [ ! -e "$tmp/leakedhelper" ] || echo "5151 1 2-00:00:00 0:01.00 npm exec @coding-solo/godot-mcp"
+  [ ! -e "$tmp/livehelper" ] || { echo "5152 5153 2-00:00:00 0:01.00 npm exec @coding-solo/godot-mcp"; echo "5153 1 2-00:00:00 9:00.00 claude --resume"; }
+  [ ! -e "$tmp/gradledaemon" ] || echo "5252 1 03:00:00 0:30.00 /java -cp /g.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.7"
+  exit 0 ;; esac
 [ ! -e "$tmp/worker" ] || echo "$RUNNER/bin/Runner.Worker"
 [ ! -e "$tmp/scratchlive" ] || echo "bash $SCR/live/run.sh"
-[ ! -e "$tmp/xcodebuild" ] || echo "/usr/bin/xcodebuild -scheme X"
+[ ! -e "$tmp/xcodebuild" ] || echo "/usr/bin/xcodebuild -project $HOME/proj/Real.xcodeproj -scheme X"
+[ ! -e "$tmp/xcodeloose" ] || echo "/usr/bin/xcodebuild test -scheme X"
 [ ! -e "$tmp/swiftbuild" ] || echo "/usr/bin/swift-build --package-path /x"
-[ ! -e "$tmp/ddlive" ] || echo "swift-frontend -o $DD/Proj-x/o"
+[ ! -e "$tmp/ddlive" ] || echo "swift-frontend -o $DD/Proj-abcdefghijklmnopqrstuvwxyzab/o"
 [ ! -e "$tmp/pupalive" ] || echo "chrome --user-data-dir=$TMPR/puppeteer_dev_chrome_profile-live"
 [ ! -e "$tmp/scratchlive" ] || echo "make -C $HOME/.no-mistakes/worktrees/repo1/WTBUSY"
 SH
@@ -74,6 +83,15 @@ else
   echo "\$*" >> "$tmp/simctl.log"
 fi
 SH
+# df: a fixed amount of free space, so the sweep's disk pressure never depends on this machine.
+cat > "$tmp/stubs/df" <<SH
+#!/usr/bin/env bash
+for last; do :; done
+[ -e "\$last" ] || exit 1
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/fake 999999999 1 \$((\$(cat "$tmp/dfree") * 1048576)) 1% /"
+SH
+echo 500 > "$tmp/dfree"
 # lsof lists files open on busy-vol only; like the real one it exits 1 with nothing to list.
 cat > "$tmp/stubs/lsof" <<'SH'
 #!/usr/bin/env bash
@@ -163,15 +181,18 @@ touch -t 202001010000 "$SCR/dead/scratchpad/big.bin" "$SCR/dead/scratchpad" "$SC
 touch "$tmp/scratchlive" "$tmp/pupalive"
 # macOS leftovers: Xcode DerivedData, build folders and browser profiles in the temp folder, disk images mounted there
 mkdir -p "$HOME/proj/Real.xcodeproj" "$HOME/.no-mistakes/worktrees/repo1/WTDONE" "$HOME/.no-mistakes/worktrees/repo1/WTLIVE" "$tmp/extimg"
-dd_folder() { # <name>
+dd_folder() { # <name> [<workspace path of the project it was built for>]
   mkdir -p "$DD/$1/Build/Products"; head -c 4096 /dev/zero > "$DD/$1/Build/Products/o"
+  [ -z "${2:-}" ] || printf '<?xml version="1.0"?>\n<plist><dict>\n\t<key>WorkspacePath</key>\n\t<string>%s</string>\n</dict></plist>\n' "$2" > "$DD/$1/info.plist"
 }
 S=abcdefghijklmnopqrstuvwxyzab
-dd_folder "Proj-$S"
-dd_folder "Pinned-$S"
+dd_folder "Proj-$S" "$HOME/proj/Real.xcodeproj"
+dd_folder "Pinned-$S" "$HOME/proj/Other.xcodeproj"
 dd_folder ModuleCache.noindex
 dd_folder CompilationCache.noindex
 printf 'x\n' > "$DD/info.txt"
+# A folder is only leftover once nothing in it changed within the idle window.
+find "$DD" -exec touch -t 202001010000 {} +
 for n in wool-dd-final xc-fresh xc-mounted xc-pinned; do mkdir -p "$TMPR/$n/Build/Products"; head -c 4096 /dev/zero > "$TMPR/$n/Build/Products/o"; done
 mkdir -p "$TMPR/gradle-out/.gradle" "$TMPR/gradle-live/build/outputs" "$TMPR/kayis-router-target/debug" "$TMPR/notes" "$TMPR/puppeteer_dev_chrome_profile-old" "$TMPR/puppeteer_dev_chrome_profile-live" "$TMPR/puppeteer_dev_chrome_profile-fresh"
 printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "$TMPR/kayis-router-target/CACHEDIR.TAG"
@@ -280,8 +301,8 @@ has "$tmp/dry" "would delete simulator iPad Air (U-EXTRA)"
 touch "$tmp/booted"
 hygiene sweep > "$tmp/booted.out"
 has "$tmp/booted.out" "skip simulators: iPad Air is booted"
-has "$tmp/booted.out" "skip derived data $DD: iPad Air is booted"
-! grep -q 'would remove derived data' "$tmp/booted.out" || fail "DerivedData offered while a simulator is booted"
+# a booted simulator is no reason to keep DerivedData: only a build or test run that uses a folder keeps it
+has "$tmp/booted.out" "would remove derived data $DD/Proj-$S size="
 ! grep -q 'would delete simulator\|would erase simulator' "$tmp/booted.out" || fail "simulators offered while one is booted"
 rm "$tmp/booted"
 cp "$HM/config/hygiene" "$tmp/hygiene.conf"
@@ -301,14 +322,23 @@ hygiene sweep > "$tmp/busy"
 has "$tmp/busy" "skip cache $RUNNER/_work/repo/.gocache: its runner has a job running"
 rm "$tmp/worker"
 
-# a running xcodebuild or a process using it keeps all DerivedData; a running swift build keeps the SwiftPM cache
+# a running xcodebuild keeps only the DerivedData of its own project (and the shared caches); the other project's folder goes.
+# A running swift build keeps the SwiftPM cache.
 touch "$tmp/xcodebuild"
 hygiene sweep > "$tmp/xcb"
-has "$tmp/xcb" "skip derived data $DD: xcodebuild or a test runner is running"
+has "$tmp/xcb" "skip derived data $DD/Proj-$S: a running xcodebuild is building $HOME/proj/Real.xcodeproj"
+has "$tmp/xcb" "would remove derived data $DD/Pinned-$S size="
+has "$tmp/xcb" "skip derived data $DD/ModuleCache.noindex: an Xcode build is running"
 has "$tmp/xcb" "skip simulators: xcodebuild or a test runner is running"
 has "$tmp/xcb" "skip cache swiftpm $HOME/Library/Caches/org.swift.swiftpm: a swift or xcode build is running"
-! grep -q 'would remove derived data' "$tmp/xcb" || fail "DerivedData offered while xcodebuild runs"
+! grep -q "would remove derived data $DD/Proj-$S" "$tmp/xcb" || fail "the folder of the project xcodebuild is building was offered"
 rm "$tmp/xcodebuild"
+# a build that names no project this sweep can find keeps every project folder
+touch "$tmp/xcodeloose"
+hygiene sweep > "$tmp/xcl"
+has "$tmp/xcl" "skip derived data $DD/Proj-$S: a running xcodebuild names no project this sweep can find"
+has "$tmp/xcl" "skip derived data $DD/Pinned-$S: a running xcodebuild names no project this sweep can find"
+rm "$tmp/xcodeloose"
 touch "$tmp/swiftbuild"
 hygiene sweep > "$tmp/swb"
 has "$tmp/swb" "skip cache swiftpm $HOME/Library/Caches/org.swift.swiftpm: a swift or xcode build is running"
@@ -316,9 +346,28 @@ has "$tmp/swb" "would remove derived data $DD/Proj-$S size="
 rm "$tmp/swiftbuild"
 touch "$tmp/ddlive"
 hygiene sweep > "$tmp/ddl"
-has "$tmp/ddl" "skip derived data $DD: a process uses it"
-! grep -q 'would remove derived data' "$tmp/ddl" || fail "DerivedData offered while a process uses it"
+has "$tmp/ddl" "skip derived data $DD/Proj-$S: a process uses it"
+has "$tmp/ddl" "would remove derived data $DD/Pinned-$S size="
 rm "$tmp/ddlive"
+
+# leaked helper processes and idle gradle daemons are listed by a dry run and never signalled by it; the plan names no pressure with room to spare
+touch "$tmp/leakedhelper" "$tmp/livehelper" "$tmp/gradledaemon"
+hygiene sweep > "$tmp/leak"
+has "$tmp/leak" "-- leaked helper processes --"
+has "$tmp/leak" "would stop leaked helper pid=5151 age=48h0m0s"
+has "$tmp/leak" "skip helper pid=5152 age=48h0m0s: its parent session is alive (claude pid 5153)"
+has "$tmp/leak" "-- android build leftovers --"
+has "$tmp/leak" "would stop gradle daemon pid=5252 version=8.7"
+has "$tmp/leak" "pressure: / free=500.0GB"
+has "$tmp/leak" "level=ok"
+! grep -q 'heavy slot' "$tmp/leak" || fail "queued for the heavy slot with room to spare"
+rm "$tmp/leakedhelper" "$tmp/livehelper" "$tmp/gradledaemon"
+# under the spawn floor the plan says it would go deep and queue for the heavy slot before the build-cache steps
+echo 7 > "$tmp/dfree"
+hygiene sweep > "$tmp/deep"
+has "$tmp/deep" "level=deep"
+has "$tmp/deep" "heavy slot: would queue for it (up to 10 min) before the build-cache steps"
+echo 500 > "$tmp/dfree"
 
 # keep list: nothing under or above a kept path goes
 printf '%s\n%s\n%s\n%s\n%s\n' "$RUNNER/_work/repo/.gocache/obj" "$POOL/1" "$SCR/pinned" "$DD/Pinned-$S" "$TMPR/xc-pinned" > "$HM/config/hygiene-keep"

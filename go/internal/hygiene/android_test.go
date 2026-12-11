@@ -1,0 +1,206 @@
+package hygiene
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const (
+	gradleDaemonCmd = "/Library/Java/bin/java -Xmx2g -cp /g/launcher.jar " + gradleDaemonClass + " 8.7"
+	kotlinDaemonCmd = "/Library/Java/bin/java -cp /k/kotlin-compiler.jar " + kotlinDaemonClass + " --daemon"
+)
+
+func TestClassifyGradle(t *testing.T) {
+	procs := []psProc{
+		{pid: 1, cmd: gradleDaemonCmd},
+		{pid: 2, cmd: kotlinDaemonCmd},
+		{pid: 3, cmd: "/java -cp gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain assembleDebug"},
+		{pid: 4, cmd: "/opt/gradle/bin/gradle --stop"},
+		{pid: 5, cmd: "claude --prompt gradle assemble"},
+		{pid: 6, cmd: "/p/gradlew test"},
+	}
+	g := ClassifyGradle(procs)
+	pids := func(ps []psProc) (out []int) {
+		for _, p := range ps {
+			out = append(out, p.pid)
+		}
+		return out
+	}
+	if !reflect.DeepEqual(pids(g.daemons), []int{1}) || !reflect.DeepEqual(pids(g.kotlin), []int{2}) || !reflect.DeepEqual(pids(g.clients), []int{3, 4, 6}) {
+		t.Fatalf("got %+v", g)
+	}
+	if GradleDaemonVersion(gradleDaemonCmd) != "8.7" || GradleDaemonVersion("java -jar x") != "" {
+		t.Error("daemon version")
+	}
+}
+
+func TestIdleSince(t *testing.T) {
+	first := []psProc{{pid: 1, cpu: "0:10.00"}, {pid: 2, cpu: "1:00.00"}, {pid: 3, cpu: "0:01.00"}}
+	second := []psProc{{pid: 1, cpu: "0:10.00"}, {pid: 2, cpu: "1:03.50"}}
+	idle := IdleSince(first, second)
+	if len(idle) != 1 || idle[0].pid != 1 {
+		t.Fatalf("got %+v (busy and vanished processes are not idle)", idle)
+	}
+}
+
+// gradleFixture writes a process table with a Gradle daemon, a Kotlin daemon and
+// an unrelated process; the second reading moves the CPU of the processes in busy.
+func gradleFixture(t *testing.T, extra string, busy ...string) string {
+	t.Helper()
+	row := func(pid int, cpu, cmd string) string {
+		return "  " + strconv.Itoa(pid) + "     1   03:00:00 " + cpu + " " + cmd + "\n"
+	}
+	cpuOf := func(name, base string) string {
+		for _, b := range busy {
+			if b == name {
+				return "9:99.99"
+			}
+		}
+		return base
+	}
+	first := row(100, "0:30.00", gradleDaemonCmd) + row(200, "0:20.00", kotlinDaemonCmd) + row(300, "0:01.00", "bash") + extra
+	second := row(100, cpuOf("gradle", "0:30.00"), gradleDaemonCmd) + row(200, cpuOf("kotlin", "0:20.00"), kotlinDaemonCmd) + row(300, "0:01.00", "bash") + extra
+	return fakeTools(t, first, second, "bash\n", "")
+}
+
+// stopStub installs a gradle 8.7 distribution whose --stop records itself in a marker file.
+func stopStub(t *testing.T, e *env) (marker string) {
+	t.Helper()
+	marker = filepath.Join(e.userHome, "stopped")
+	bin := filepath.Join(e.userHome, ".gradle", "wrapper", "dists", "gradle-8.7-bin", "h", "gradle-8.7", "bin", "gradle")
+	put(t, bin, "#!/bin/sh\n[ \"$1\" = --stop ] && echo stop >> '"+marker+"'\n")
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return marker
+}
+
+func TestSweepGradleDaemonsStopsIdleOnes(t *testing.T) {
+	gradleFixture(t, "")
+	e, out := testEnv(t, true)
+	marker := stopStub(t, e)
+	var sent *[][2]int
+	sent = quick(t, func(pid int) bool { return pid == 100 && exists(marker) || pid == 200 && len(*sent) > 0 })
+	e.sweepGradleDaemons()
+	s := out.String()
+	if !strings.Contains(s, "stopped gradle daemon pid=100 version=8.7") || !strings.Contains(s, "stopped kotlin daemon pid=200") {
+		t.Fatalf("daemons not stopped:\n%s", s)
+	}
+	if b, _ := os.ReadFile(marker); string(b) != "stop\n" {
+		t.Errorf("gradle --stop calls: %q", b)
+	}
+	if len(*sent) != 1 || (*sent)[0] != [2]int{200, 15} {
+		t.Errorf("signals: %v (only the Kotlin daemon gets SIGTERM, and nothing SIGKILL)", *sent)
+	}
+}
+
+func TestSweepGradleDaemonsDryRunAndBusy(t *testing.T) {
+	gradleFixture(t, "", "gradle")
+	e, out := testEnv(t, false)
+	marker := stopStub(t, e)
+	quick(t, func(int) bool { return false })
+	e.sweepGradleDaemons()
+	s := out.String()
+	if !strings.Contains(s, "skip gradle daemon pid=100 version=8.7") || !strings.Contains(s, "busy (its CPU time moved)") {
+		t.Errorf("busy gradle daemon not kept:\n%s", s)
+	}
+	if !strings.Contains(s, "would stop kotlin daemon pid=200") || exists(marker) {
+		t.Errorf("dry run:\n%s", s)
+	}
+}
+
+func TestSweepGradleDaemonsKeptWhileABuildRuns(t *testing.T) {
+	gradleFixture(t, "  400     1   00:30   1:00.00 /java -cp w.jar org.gradle.wrapper.GradleWrapperMain assembleDebug\n")
+	e, out := testEnv(t, true)
+	marker := stopStub(t, e)
+	sent := quick(t, func(int) bool { return true })
+	e.sweepGradleDaemons()
+	if !strings.Contains(out.String(), "skip gradle daemons: a gradle build is running (pid 400)") || exists(marker) || len(*sent) != 0 {
+		t.Fatalf("daemons touched during a build:\n%s", out)
+	}
+}
+
+func TestSweepGradleDaemonsNeedsACleanStop(t *testing.T) {
+	d := gradleFixture(t, "")
+	e, out := testEnv(t, true) // no gradle 8.7 distribution anywhere, and none on the PATH
+	t.Setenv("PATH", d+"/bin:/usr/bin:/bin")
+	sent := quick(t, func(int) bool { return false })
+	e.sweepGradleDaemons()
+	if !strings.Contains(out.String(), "skip gradle daemon pid=100 version=8.7 age=3h0m0s: no gradle 8.7 distribution found to stop it cleanly") {
+		t.Errorf("no reason for the unstoppable daemon:\n%s", out)
+	}
+	for _, s := range *sent {
+		if s[0] == 100 {
+			t.Errorf("the gradle daemon was signalled: %v", *sent)
+		}
+	}
+}
+
+func TestSweepGradleCaches(t *testing.T) {
+	fakeTools(t, "", "", "bash\n", "")
+	e, out := testEnv(t, true)
+	c := filepath.Join(e.userHome, ".gradle", "caches")
+	put(t, c+"/build-cache-1/old", "x")
+	put(t, c+"/build-cache-1/new", "x")
+	put(t, c+"/transforms-3/oldhash/f", "x")
+	put(t, c+"/transforms-3/newhash/f", "x")
+	put(t, c+"/jars-9/oldjar/f", "x")
+	put(t, c+"/8.5/generated/f", "x")
+	put(t, c+"/modules-2/files-2.1/dep/f", "x")
+	put(t, e.userHome+"/.gradle/wrapper/dists/gradle-8.7-bin/h/gradle-8.7/bin/gradle", "x")
+	for _, p := range []string{c + "/build-cache-1/old", c + "/transforms-3/oldhash", c + "/transforms-3/oldhash/f", c + "/jars-9/oldjar", c + "/jars-9/oldjar/f",
+		c + "/8.5", c + "/8.5/generated", c + "/8.5/generated/f", c + "/modules-2/files-2.1/dep/f", e.userHome + "/.gradle/wrapper/dists/gradle-8.7-bin/h/gradle-8.7/bin/gradle"} {
+		age(t, p, 60)
+	}
+	e.sweepGradleCaches()
+	s := out.String()
+	for p, gone := range map[string]bool{
+		"build-cache-1/old": true, "build-cache-1/new": false, "transforms-3/oldhash": true, "transforms-3/newhash": false,
+		"jars-9/oldjar": true, "8.5": true, "modules-2/files-2.1/dep/f": false,
+	} {
+		if exists(c+"/"+p) == gone {
+			t.Errorf("%s: gone=%v, want %v\n%s", p, !exists(c+"/"+p), gone, s)
+		}
+	}
+	if !exists(e.userHome + "/.gradle/wrapper/dists/gradle-8.7-bin/h/gradle-8.7/bin/gradle") {
+		t.Error("a wrapper distribution was removed")
+	}
+}
+
+func TestSweepGradleCachesDeepAgeAndBusy(t *testing.T) {
+	fakeTools(t, "", "", "bash\n", "")
+	e, out := testEnv(t, false)
+	c := filepath.Join(e.userHome, ".gradle", "caches")
+	put(t, c+"/transforms-3/ten/f", "x")
+	age(t, c+"/transforms-3/ten/f", 10)
+	age(t, c+"/transforms-3/ten", 10)
+	e.sweepGradleCaches()
+	if strings.Contains(out.String(), "would remove gradle cache") {
+		t.Fatalf("a 10 day old entry went at the normal 30 day limit:\n%s", out)
+	}
+	e.level = levelDeep
+	e.sweepGradleCaches()
+	if !strings.Contains(out.String(), "would remove gradle cache "+c+"/transforms-3/ten size=") {
+		t.Fatalf("deep pressure keeps the 10 day old entry:\n%s", out)
+	}
+	fakeTools(t, "  400     1   00:30   1:00.00 /java org.gradle.wrapper.GradleWrapperMain build\n", "", "bash\n", "")
+	out.Reset()
+	e.sweepGradleCaches()
+	if !strings.Contains(out.String(), "skip gradle caches "+c+": a gradle build is running (pid 400)") {
+		t.Fatalf("caches swept during a build:\n%s", out)
+	}
+}
+
+func TestSweepGradleCachesOutsideTheHome(t *testing.T) {
+	fakeTools(t, "", "", "bash\n", "")
+	e, out := testEnv(t, true)
+	e.userHome = ""
+	e.sweepGradleCaches()
+	if out.Len() != 0 {
+		t.Fatalf("no home, yet:\n%s", out)
+	}
+}

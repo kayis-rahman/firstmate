@@ -4309,6 +4309,12 @@ While the file exists, the home's watcher also warns the supervisor once when a 
 These thresholds only warn; the same file also turns on the [emergency step](#disk-emergency-step).
 To hold new spawns, set the floor with `min-disk-gb` and `admit-spawns disk` in [`config/lane-capacity`](#lane-capacity-configlane-capacity); the alarm follows it.
 
+Each `sweep` and `report` first reads the free space on `/` and prints a `pressure:` line with the alarm, the spawn floor, and its level.
+Under the alarm (`low`) the build-cache steps (DerivedData and the Android leftovers) first queue for the heavy-job slot with `bin/fm-heavy-slot.sh acquire` for up to `heavy-slot-wait-minutes` (default 10, `0` never queues), hold it only for those steps, and skip them with a reason line when the slot stays busy; a dry run only says it would queue.
+Under the spawn floor (`deep`) the same steps also use tighter limits: DerivedData folders count as in use for 30 minutes instead of `scratch-idle-minutes`, and Gradle caches go after 7 days instead of 30.
+The `check: disk low` notification still fires once per crossing; the deeper cleanup runs on every sweep while the space stays low, and nothing but an explicit `sweep --yes` acts.
+The pool itself (capacity, per-kind limits, holder timeouts) is owned by `bin/fm-heavy-slot.sh` and unchanged.
+
 A `report` or `sweep` run that finds a mount under its threshold also queues one `check: disk low` wake, sharing the watcher's once-until-clear marker, so the supervisor learns of it even when the watcher is not running; it never stops a worker.
 The report lists every treehouse pool under the root, including secondmates' own roots, with owner and size; pools another home owns are report-only and never swept.
 
@@ -4341,6 +4347,7 @@ project-root ~/Documents/workspace/firstmate/projects
 simulator-keep iPhone 18 Pro
 simulator-keep iPhone 17
 simulator-budget-gb 8
+heavy-slot-wait-minutes 10
 ```
 
 `simulator-keep` may repeat and names the iOS simulator devices that are erased rather than deleted; any such line replaces the two defaults.
@@ -4365,9 +4372,17 @@ The cleanup routines below are listed by `report` as candidates and acted on onl
 - Old treehouse slots: a slot of this home that holds unmerged or uncommitted work and nothing has changed in for `--old-slot-days` (default 3, `0` turns it off) is first preserved under `<archive-dir>/treehouse-slots/<pool>/<slot>-<time>/` (a verified git bundle of every commit not on a remote, the tracked diff, and a verified tar of uncommitted and untracked files; untracked videos still move to the video archive), then removed. A leased, in-use, secondmate-owned, task-held or kept slot never goes, and a slot stays when the archive volume is unmounted or would drop below 10 GB (or its larger threshold) free.
 - Project branches: in each clone under `project-root`, local branches merged into the default branch go, as do branches whose upstream is gone and whose PR is merged or closed; the default branch and any branch a worktree has checked out never do. Remote branches go only with `sweep --yes --prune-remote-branches`, and only when their PR is merged or closed.
 - Lavish sessions whose board file no longer exists are ended through the Lavish server.
-- Xcode DerivedData: everything inside `derived-data-dir` goes, project folders and caches such as `CompilationCache.noindex` alike, and Xcode rebuilds it on the next build.
-  Nothing goes while a simulator is booted, an `xcodebuild` or test runner runs, or a process names a path inside it, and the sweep skips a `derived-data-dir` not named `DerivedData`.
-  It has no size budget or free-space trigger of its own.
+- Xcode DerivedData: each folder inside `derived-data-dir` is judged on its own, and Xcode rebuilds what goes on the next build.
+  A project folder stays while a running `xcodebuild` works on its project (matched by the `-project` or `-workspace` the process names, or its working folder, against the `WorkspacePath` in the folder's `info.plist`), while a process names a path inside it, and while anything in it changed within `scratch-idle-minutes`.
+  The shared caches such as `CompilationCache.noindex` and any folder without a readable `info.plist` stay while any Xcode build or test runner runs.
+  A build or test run the sweep cannot tie to a project keeps every project folder, and says so.
+  A booted simulator alone keeps nothing, simulators and their devices are never touched here, and the sweep skips a `derived-data-dir` not named `DerivedData`.
+- Android build leftovers: Gradle and Kotlin daemons whose CPU time did not move over two readings a couple of seconds apart are stopped, only while no Gradle build is running.
+  A Gradle daemon is stopped with its own version's `gradle --stop` (found under `~/.gradle/wrapper/dists`, else on the PATH) and a Kotlin daemon with `SIGTERM`; nothing is sent `SIGKILL`, and a daemon with no clean stop stays, with the reason.
+  In `~/.gradle/caches` (never a Gradle home elsewhere, so never `/Volumes/woolandroid`), build-cache files, `transforms-*` and `jars-*` entries, and per-version caches go when nothing in them changed within 30 days, 7 under deep pressure, and never while a Gradle build or busy daemon is running.
+  Downloaded dependencies (`modules-2`) and `wrapper/` are never touched.
+- Leaked helper processes: an npm exec MCP server (such as `npm exec @coding-solo/godot-mcp`), its launcher, and its `sh` or `node` child, older than 24 hours, are stopped with `SIGTERM` when no live agent, macOS app, terminal multiplexer, or firstmate process sits above them in the process tree (a helper parented to process 1 is the usual case).
+  A helper whose parent session is alive is listed with that reason and left alone, and no agent, watcher, or worker process is ever signalled.
 - Temp build folders: a folder directly under `tmp-root` that holds Xcode, Gradle, or Cargo build output, or is a `puppeteer_dev_chrome_profile-*` browser profile, goes only when nothing in it changed within `scratch-idle-minutes`, no process command line or working directory names it, the sweep is not running from it, and no volume is mounted on or inside it.
 - iOS simulators: devices outside `simulator-keep` are deleted and kept devices are erased (their apps and data go), only through `xcrun simctl`, and only while no simulator is booted and no `xcodebuild` or test runner runs.
 - no-mistakes run copies: a working copy under `no-mistakes-worktrees-dir` goes only when no-mistakes reports its run as completed, failed, or cancelled, nothing in it changed within `scratch-idle-minutes`, and no process names it; the repo mirrors stay.
