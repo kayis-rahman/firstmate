@@ -110,3 +110,17 @@ echo T4 > "$TMP/up/someone-else"
 "$TOOL" sweep > "$LOG" 2>&1 || fail "sweep failed"
 [ ! -e "$TMP/up/fmgpu-l4-1" ] && [ -e "$TMP/up/someone-else" ] || fail "sweep must stop only its own runtimes"
 pass "sweep stops only this tool's runtimes"
+
+reset
+printf 'a\tcalm piano\t10\t1\n' > "$TMP/p.tsv"
+printf 'a\tcalm piano\t0\t1\n' > "$TMP/bad.tsv"
+"$TOOL" music --prompts "$TMP/bad.tsv" --out "$TMP/wav" > "$LOG" 2>&1 && fail "music accepted a clip shorter than 5 s"
+[ ! -e "$TMP/calls" ] || fail "a bad prompts file must not start a runtime"
+"$TOOL" music --prompts "$TMP/p.tsv" --out "$TMP/wav" --stop > "$LOG" 2>&1 && fail "the fake runtime returns no archive, so music should fail"
+grep -q '^new .*--gpu T4' "$TMP/calls" && [ "$(up)" = 0 ] || fail "music should rent a T4 and leave nothing up"
+pass "music rents a T4 and checks its prompts before renting"
+
+reset
+HOME="$TMP/nohome" HF_TOKEN= "$TOOL" sfx --prompts "$TMP/p.tsv" --out "$TMP/wav" > "$LOG" 2>&1 && fail "sfx ran without a Hugging Face sign-in"
+grep -q 'hf auth login' "$LOG" && [ ! -e "$TMP/calls" ] || fail "sfx must stop before renting when no sign-in exists"
+pass "sfx stops before renting a runtime when Hugging Face is not signed in"

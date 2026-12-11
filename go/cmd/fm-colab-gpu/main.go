@@ -28,10 +28,12 @@ Commands:
   mesh     --input IMAGE --out MESH.glb                TRELLIS.2 shape
   texture  --input IMAGE --out TEXTURED.glb            TRELLIS.2 shape with PBR texture
   video    --input IMAGE --prompt TEXT --out CLIP.mp4  Wan 2.2 I2V 14B FP8
+  music    --prompts FILE --out DIR                    ACE-Step 1.5 music beds, one WAV per line
+  sfx      --prompts FILE --out DIR                    Stable Audio Open sound effects and ambience
   sweep    [--force]                                   list runtimes, stop this tool's own
 
 Job options:
-  --gpu l4|a100      accelerator (default l4)
+  --gpu t4|l4|a100   accelerator (default l4; t4 for music and sfx; mesh, texture, video: not t4)
   --reuse            run on this tool's warm runtime instead of refusing to start
   --stop             stop the runtime as soon as the job ends
   --timeout D        give up and stop after this long (default 45m, video 90m)
@@ -47,6 +49,13 @@ Video options:
   --frames N         default 81 (about 5 s at 16 fps); 4n+1
   --full             20 steps instead of the 4-step LoRA (about 5x slower)
   --negative TEXT    negative prompt (only used with --full)
+
+Music and sfx options:
+  --prompts FILE     tab-separated lines: name, prompt, seconds, seed (# starts a comment).
+                     music allows 5-300 s, sfx 1-47 s. One runtime renders the whole list.
+  --out DIR          receives NAME.wav per line and provenance.tsv (model, version, licence,
+                     prompt, seed, date) for AI disclosure labels.
+sfx needs Stability's community licence accepted on Hugging Face (docs/colab-gpu.md).
 
 Images are PNG or JPEG. For mesh and texture, use one subject; the background is removed.
 Needs a signed-in colab CLI ('colab usage' must work). See docs/colab-gpu.md.
@@ -83,6 +92,7 @@ func run(ctx context.Context, args []string) error {
 	timeout := fs.Duration("timeout", 0, "")
 	seed := fs.Int64("seed", 1, "")
 	prompt := fs.String("prompt", "", "")
+	prompts := fs.String("prompts", "", "")
 	negative := fs.String("negative", "", "")
 	size := fs.String("size", "832x480", "")
 	frames := fs.Int("frames", 81, "")
@@ -106,6 +116,8 @@ func run(ctx context.Context, args []string) error {
 	case "reap": // internal: the detached idle timer
 		return tool.Reap(*session)
 	case "mesh", "texture", "video":
+	case "music", "sfx":
+		return runAudio(ctx, tool, command, *prompts, *out, *gpu, *reuse, *stop, *timeout)
 	default:
 		return fmt.Errorf("unknown command %q (see --help)", command)
 	}
@@ -123,7 +135,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	job := colabgpu.Job{Notebook: "trellis", Reuse: *reuse, Stop: *stop}
-	if job.GPU, err = pickGPU(*gpu); err != nil {
+	if job.GPU, err = pickGPU(*gpu, "L4", "L4", "A100"); err != nil {
 		return err
 	}
 	limit, ext := 45*time.Minute, ".glb"
@@ -207,16 +219,90 @@ func newTool(idle time.Duration) (*colabgpu.Tool, error) {
 	return &colabgpu.Tool{Colab: bin, StateDir: state, Self: self, Idle: idle, Log: os.Stderr}, nil
 }
 
-// pickGPU returns the asked accelerator. Every job fits an L4; an A100 is used
-// only when asked.
-func pickGPU(asked string) (string, error) {
-	switch strings.ToUpper(asked) {
-	case "", "L4":
-		return "L4", nil
-	case "A100":
-		return "A100", nil
+// pickGPU returns the asked accelerator, or def when none is asked, if it is one
+// of allowed. Every 3D and video job fits an L4 and audio fits a T4; an A100 is
+// used only when asked.
+func pickGPU(asked, def string, allowed ...string) (string, error) {
+	if asked == "" {
+		return def, nil
 	}
-	return "", fmt.Errorf("--gpu %s is not allowed (use l4 or a100)", asked)
+	for _, a := range allowed {
+		if strings.EqualFold(asked, a) {
+			return a, nil
+		}
+	}
+	return "", fmt.Errorf("--gpu %s is not allowed (use %s)", asked, strings.ToLower(strings.Join(allowed, " or ")))
+}
+
+// runAudio renders a prompts file on one runtime into a folder of WAV files.
+func runAudio(ctx context.Context, tool *colabgpu.Tool, command, prompts, out, gpu string, reuse, stop bool, timeout time.Duration) error {
+	if prompts == "" || out == "" {
+		return errors.New("--prompts and --out are required")
+	}
+	// sfx: Stable Audio Open makes at most about 47 s per clip.
+	minSec, maxSec := 5.0, 300.0
+	if command == "sfx" {
+		minSec, maxSec = 1.0, 47.0
+	}
+	f, err := os.Open(prompts)
+	if err != nil {
+		return err
+	}
+	clips, err := colabgpu.ParseClips(f, minSec, maxSec)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	outDir, err := filepath.Abs(out)
+	if err != nil {
+		return err
+	}
+	job := colabgpu.Job{Notebook: command, Reuse: reuse, Stop: stop}
+	if job.GPU, err = pickGPU(gpu, "T4", "T4", "L4", "A100"); err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp("", "fm-colab-gpu-in-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	data, err := colabgpu.ClipsJSON(clips)
+	if err != nil {
+		return err
+	}
+	jobFile := filepath.Join(work, "job.json")
+	if err := os.WriteFile(jobFile, data, 0o600); err != nil {
+		return err
+	}
+	zipFile := filepath.Join(work, "out.zip")
+	job.Inputs = []colabgpu.File{{Local: jobFile, Remote: "/content/job.json"}}
+	if command == "sfx" {
+		// The weights are gated: check access first so a refusal costs no runtime,
+		// then hand the runtime the captain's sign-in for its one download.
+		token, err := colabgpu.HFToken()
+		if err != nil {
+			return err
+		}
+		if err := colabgpu.CheckStableAudioAccess(ctx, token, colabgpu.StableAudioProbe); err != nil {
+			return err
+		}
+		tokenFile := filepath.Join(work, "hf_token")
+		if err := os.WriteFile(tokenFile, []byte(token), 0o600); err != nil {
+			return err
+		}
+		job.Inputs = append(job.Inputs, colabgpu.File{Local: tokenFile, Remote: "/content/hf_token"})
+	}
+	job.Output = colabgpu.File{Local: zipFile, Remote: "/content/out.zip"}
+	limit := 45 * time.Minute
+	if timeout > 0 {
+		limit = timeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	if err := tool.Run(ctx, job); err != nil {
+		return err
+	}
+	return colabgpu.UnpackClips(zipFile, outDir, clips)
 }
 
 func toPNG(src, dst string) error {

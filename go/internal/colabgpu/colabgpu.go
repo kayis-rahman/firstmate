@@ -58,7 +58,7 @@ type Job struct {
 }
 
 var (
-	reToken   = regexp.MustCompile(`(?i)((?:token|authorization)["']?[=:]\s*(?:bearer\s+)?)[^&"'\s]+`)
+	reToken   = regexp.MustCompile(`(?i)((?:token|authorization)["']?[=:]\s*(?:bearer\s+)?)[^&"'\s]+|hf_[A-Za-z0-9]{20,}`)
 	reSession = regexp.MustCompile(`(?m)^\[([^\]]+)\][^|\n]*\|\s*Hardware:\s*(\w+)`)
 	reBalance = regexp.MustCompile(`balance:\s*([0-9.]+)`)
 	reRate    = regexp.MustCompile(`rate:\s*([0-9.]+)`)
