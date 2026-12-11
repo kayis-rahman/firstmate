@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -38,33 +39,61 @@ func TestClassifyGradle(t *testing.T) {
 	}
 }
 
-func TestIdleSince(t *testing.T) {
-	first := []psProc{{pid: 1, cpu: "0:10.00"}, {pid: 2, cpu: "1:00.00"}, {pid: 3, cpu: "0:01.00"}}
-	second := []psProc{{pid: 1, cpu: "0:10.00"}, {pid: 2, cpu: "1:03.50"}}
-	idle := IdleSince(first, second)
-	if len(idle) != 1 || idle[0].pid != 1 {
-		t.Fatalf("got %+v (busy and vanished processes are not idle)", idle)
+func TestDaemonIdleFor(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	p := func(pid int, age time.Duration, cpu string) psProc { return psProc{pid: pid, age: age, cpu: cpu} }
+	// earlier readings: 1 and 2 idle since 40 minutes ago, 3 since 5 minutes ago
+	prev := []idleMark{
+		{1, now.Add(-3 * time.Hour).Add(-40 * time.Minute).Unix(), "0:10.00", now.Add(-40 * time.Minute).Unix()},
+		{2, now.Add(-3 * time.Hour).Add(-40 * time.Minute).Unix(), "1:00.00", now.Add(-40 * time.Minute).Unix()},
+		{3, now.Add(-time.Hour).Add(-5 * time.Minute).Unix(), "0:01.00", now.Add(-5 * time.Minute).Unix()},
+		{4, now.Add(-9 * time.Hour).Unix(), "0:01.00", now.Add(-time.Hour).Unix()},
+	}
+	idle, marks := DaemonIdleFor(prev, []psProc{
+		p(1, 3*time.Hour+40*time.Minute, "0:10.00"), // same CPU: idle since the old mark
+		p(2, 3*time.Hour+40*time.Minute, "1:03.50"), // CPU moved: the clock restarts
+		p(3, time.Hour+5*time.Minute, "0:01.00"),    // idle, but only for 5 minutes
+		p(4, 2*time.Hour, "0:01.00"),                // same pid, a different process: new
+		p(5, time.Hour, "0:02.00"),                  // first sighting
+	}, now)
+	want := map[int]time.Duration{1: 40 * time.Minute, 2: 0, 3: 5 * time.Minute, 4: 0, 5: 0}
+	for pid, d := range want {
+		if idle[pid] != d {
+			t.Errorf("pid %d idle for %s, want %s", pid, idle[pid], d)
+		}
+	}
+	if len(marks) != 5 {
+		t.Errorf("marks %+v: only the processes read now are kept", marks)
 	}
 }
 
-// gradleFixture writes a process table with a Gradle daemon, a Kotlin daemon and
-// an unrelated process; the second reading moves the CPU of the processes in busy.
-func gradleFixture(t *testing.T, extra string, busy ...string) string {
+// gradleTable writes a process table with a Gradle daemon (100), a Kotlin daemon
+// (200) and an unrelated process, all of the given age; gradleCPU is the Gradle
+// daemon's CPU time.
+func gradleTable(t *testing.T, age, gradleCPU, extra string) string {
 	t.Helper()
 	row := func(pid int, cpu, cmd string) string {
-		return "  " + strconv.Itoa(pid) + "     1   03:00:00 " + cpu + " " + cmd + "\n"
+		return "  " + strconv.Itoa(pid) + "     1   " + age + " " + cpu + " " + cmd + "\n"
 	}
-	cpuOf := func(name, base string) string {
-		for _, b := range busy {
-			if b == name {
-				return "9:99.99"
-			}
-		}
-		return base
+	return fakeTools(t, row(100, gradleCPU, gradleDaemonCmd)+row(200, "0:20.00", kotlinDaemonCmd)+row(300, "0:01.00", "bash")+extra, "", "bash\n", "")
+}
+
+// sweepsApart runs a first sweep reading, then moves the clock 31 minutes on and
+// lays out the second table; the daemons are 31 minutes older and unchanged
+// unless gradleCPU moved.
+func sweepsApart(t *testing.T, e *env, extra, gradleCPU string) string {
+	t.Helper()
+	old := clockNow
+	t.Cleanup(func() { clockNow = old })
+	base := time.Now()
+	clockNow = func() time.Time { return base }
+	e.state = t.TempDir()
+	gradleTable(t, "03:00:00", "0:30.00", "")
+	if _, _, err := e.gradleReading(); err != nil {
+		t.Fatal(err)
 	}
-	first := row(100, "0:30.00", gradleDaemonCmd) + row(200, "0:20.00", kotlinDaemonCmd) + row(300, "0:01.00", "bash") + extra
-	second := row(100, cpuOf("gradle", "0:30.00"), gradleDaemonCmd) + row(200, cpuOf("kotlin", "0:20.00"), kotlinDaemonCmd) + row(300, "0:01.00", "bash") + extra
-	return fakeTools(t, first, second, "bash\n", "")
+	clockNow = func() time.Time { return base.Add(31 * time.Minute) }
+	return gradleTable(t, "03:31:00", gradleCPU, extra)
 }
 
 // stopStub installs a gradle 8.7 distribution whose --stop records itself in a marker file.
@@ -80,8 +109,8 @@ func stopStub(t *testing.T, e *env) (marker string) {
 }
 
 func TestSweepGradleDaemonsStopsIdleOnes(t *testing.T) {
-	gradleFixture(t, "")
 	e, out := testEnv(t, true)
+	sweepsApart(t, e, "", "0:30.00")
 	marker := stopStub(t, e)
 	var sent *[][2]int
 	sent = quick(t, func(pid int) bool { return pid == 100 && exists(marker) || pid == 200 && len(*sent) > 0 })
@@ -98,39 +127,55 @@ func TestSweepGradleDaemonsStopsIdleOnes(t *testing.T) {
 	}
 }
 
-func TestSweepGradleDaemonsDryRunAndBusy(t *testing.T) {
-	gradleFixture(t, "", "gradle")
-	e, out := testEnv(t, false)
+func TestSweepGradleDaemonsFirstSightingAndMovedCPUStay(t *testing.T) {
+	e, out := testEnv(t, true)
 	marker := stopStub(t, e)
-	quick(t, func(int) bool { return false })
-	e.sweepGradleDaemons()
-	s := out.String()
-	if !strings.Contains(s, "skip gradle daemon pid=100 version=8.7") || !strings.Contains(s, "busy (its CPU time moved)") {
+	sent := quick(t, func(int) bool { return true })
+	gradleTable(t, "03:00:00", "0:30.00", "")
+	e.state = t.TempDir()
+	e.sweepGradleDaemons() // the first sweep only starts the clock
+	if !strings.Contains(out.String(), "skip gradle daemon pid=100 version=8.7 age=3h0m0s: not idle for 30m0s yet") || exists(marker) || len(*sent) != 0 {
+		t.Fatalf("a daemon seen once was stopped:\n%s", out)
+	}
+	out.Reset()
+	e2, out2 := testEnv(t, false)
+	stopStub(t, e2)
+	sweepsApart(t, e2, "", "9:99.99") // the Gradle daemon worked in between; the Kotlin daemon did not
+	e2.sweepGradleDaemons()
+	s := out2.String()
+	if !strings.Contains(s, "skip gradle daemon pid=100 version=8.7") || !strings.Contains(s, "not idle for 30m0s yet (CPU time unchanged for 0s)") {
 		t.Errorf("busy gradle daemon not kept:\n%s", s)
 	}
-	if !strings.Contains(s, "would stop kotlin daemon pid=200") || exists(marker) {
+	if !strings.Contains(s, "would stop kotlin daemon pid=200") {
 		t.Errorf("dry run:\n%s", s)
 	}
 }
 
-func TestSweepGradleDaemonsKeptWhileABuildRuns(t *testing.T) {
-	gradleFixture(t, "  400     1   00:30   1:00.00 /java -cp w.jar org.gradle.wrapper.GradleWrapperMain assembleDebug\n")
-	e, out := testEnv(t, true)
-	marker := stopStub(t, e)
-	sent := quick(t, func(int) bool { return true })
-	e.sweepGradleDaemons()
-	if !strings.Contains(out.String(), "skip gradle daemons: a gradle build is running (pid 400)") || exists(marker) || len(*sent) != 0 {
-		t.Fatalf("daemons touched during a build:\n%s", out)
+func TestSweepGradleDaemonsKeptWhileAnIDEOrABuildRuns(t *testing.T) {
+	for name, tc := range map[string]struct{ extra, want string }{
+		"build": {"  400     1   00:30   1:00.00 /java -cp w.jar org.gradle.wrapper.GradleWrapperMain assembleDebug\n", "skip gradle daemons: a gradle build is running (pid 400)"},
+		"ide":   {"  400     1   05:30:00 9:00.00 /Applications/Android Studio.app/Contents/MacOS/studio\n", "skip gradle daemons: an IDE may be driving them (pid 400)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, out := testEnv(t, true)
+			sweepsApart(t, e, tc.extra, "0:30.00")
+			marker := stopStub(t, e)
+			sent := quick(t, func(int) bool { return true })
+			e.sweepGradleDaemons()
+			if !strings.Contains(out.String(), tc.want) || exists(marker) || len(*sent) != 0 {
+				t.Fatalf("daemons touched:\n%s", out)
+			}
+		})
 	}
 }
 
 func TestSweepGradleDaemonsNeedsACleanStop(t *testing.T) {
-	d := gradleFixture(t, "")
 	e, out := testEnv(t, true) // no gradle 8.7 distribution anywhere, and none on the PATH
+	d := sweepsApart(t, e, "", "0:30.00")
 	t.Setenv("PATH", d+"/bin:/usr/bin:/bin")
 	sent := quick(t, func(int) bool { return false })
 	e.sweepGradleDaemons()
-	if !strings.Contains(out.String(), "skip gradle daemon pid=100 version=8.7 age=3h0m0s: no gradle 8.7 distribution found to stop it cleanly") {
+	if !strings.Contains(out.String(), "skip gradle daemon pid=100 version=8.7 age=3h31m0s: no gradle 8.7 distribution found to stop it cleanly") {
 		t.Errorf("no reason for the unstoppable daemon:\n%s", out)
 	}
 	for _, s := range *sent {
@@ -192,6 +237,20 @@ func TestSweepGradleCachesDeepAgeAndBusy(t *testing.T) {
 	e.sweepGradleCaches()
 	if !strings.Contains(out.String(), "skip gradle caches "+c+": a gradle build is running (pid 400)") {
 		t.Fatalf("caches swept during a build:\n%s", out)
+	}
+	fakeTools(t, "  401     1 05:30:00 9:00.00 /Applications/IntelliJ IDEA.app/Contents/MacOS/idea\n", "", "bash\n", "")
+	out.Reset()
+	e.sweepGradleCaches()
+	if !strings.Contains(out.String(), "skip gradle caches "+c+": an IDE may be running a build (pid 401)") {
+		t.Fatalf("caches swept under an IDE:\n%s", out)
+	}
+	// a daemon seen for the first time has not been idle for the window
+	gradleTable(t, "03:00:00", "0:30.00", "")
+	e.state = t.TempDir()
+	out.Reset()
+	e.sweepGradleCaches()
+	if !strings.Contains(out.String(), "skip gradle caches "+c+": a gradle or kotlin daemon is busy (pid 100)") {
+		t.Fatalf("caches swept under a daemon that may be working:\n%s", out)
 	}
 }
 

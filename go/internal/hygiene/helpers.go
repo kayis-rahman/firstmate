@@ -9,17 +9,17 @@ import (
 	"time"
 )
 
-// ---- leaked helper processes: npm exec MCP servers whose agent session is gone ----
+// ---- leaked helper processes: godot-mcp helpers whose agent session is gone ----
 
 // helperMinAge is how old an MCP helper must be before it can count as leaked.
 const helperMinAge = 24 * time.Hour
 
 var (
-	// the npm launcher: "npm exec @coding-solo/godot-mcp", "npx -y some-mcp".
-	npmExecMCP = regexp.MustCompile(`(?i)^(?:\S*/)?(?:npm exec|npx)\s+(?:-\S+\s+)*\S*mcp\S*`)
-	// what the launcher starts: a shell or node running the package's mcp binary.
-	shMCP   = regexp.MustCompile(`(?i)^(?:\S*/)?sh -c \S*mcp\S*$`)
-	nodeMCP = regexp.MustCompile(`(?i)^(?:\S*/)?node\s.*(?:/_npx/|/node_modules/).*mcp`)
+	// the npm launcher: "npm exec @coding-solo/godot-mcp".
+	npmExecMCP = regexp.MustCompile(`^(?:\S*/)?npm exec\s+(?:-\S+\s+)*@coding-solo/godot-mcp(?:\s|$)`)
+	// what the launcher starts: a shell or node running the package's binary.
+	shMCP   = regexp.MustCompile(`^(?:\S*/)?sh -c \S*godot-mcp\S*$`)
+	nodeMCP = regexp.MustCompile(`^(?:\S*/)?node\s.*(?:/_npx/|/node_modules/).*godot-mcp`)
 
 	// agentNames are the executables (or scripts) of the agent harnesses a
 	// helper's session can run in.
@@ -32,7 +32,8 @@ var (
 	}
 )
 
-// IsMCPHelper reports a process that is an npm exec MCP server or its launcher.
+// IsMCPHelper reports the npm exec godot-mcp launcher or the sh or node process
+// it starts.
 func IsMCPHelper(cmd string) bool {
 	return npmExecMCP.MatchString(cmd) || shMCP.MatchString(cmd) || nodeMCP.MatchString(cmd)
 }
@@ -81,6 +82,9 @@ func LeakedHelpers(procs []psProc, minAge time.Duration, self int) (reap []psPro
 	for _, p := range procs {
 		if p.pid == self || p.age < minAge || !IsMCPHelper(p.cmd) {
 			continue
+		}
+		if parent, ok := byPID[p.ppid]; ok && !npmExecMCP.MatchString(p.cmd) && !IsMCPHelper(parent.cmd) {
+			continue // a godot-mcp binary run by hand, not started by the launcher
 		}
 		why := ""
 		seen := map[int]bool{p.pid: true}

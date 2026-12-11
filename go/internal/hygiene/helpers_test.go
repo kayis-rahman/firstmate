@@ -8,16 +8,20 @@ import (
 
 func TestIsMCPHelper(t *testing.T) {
 	for cmd, want := range map[string]bool{
-		"npm exec @coding-solo/godot-mcp":                                      true,
-		"/opt/homebrew/bin/npx -y @modelcontextprotocol/server-everything-mcp": true,
-		"sh -c godot-mcp": true,
+		"npm exec @coding-solo/godot-mcp":                                                true,
+		"/opt/homebrew/bin/npx -y @modelcontextprotocol/server-everything-mcp":           false, // only the godot-mcp leak is matched
+		"npm exec @modelcontextprotocol/server-everything-mcp":                           false,
+		"npm exec @coding-solo/godot-mcp-extra":                                          false,
+		"sh -c some-mcp":                                                                 false,
+		"node /Users/k/.npm/_npx/9f2/node_modules/.bin/other-mcp":                        false,
+		"sh -c godot-mcp":                                                                true,
 		"node /Users/k/.npm/_npx/9f2/node_modules/.bin/godot-mcp":                        true,
 		"node /Users/k/.npm/_npx/9f2/node_modules/@coding-solo/godot-mcp/build/index.js": true,
-		"npm exec prettier":                 false,
-		"node /Users/k/app/mcp-notes.js":    false, // not an npm exec server
-		"claude --mcp-config npm exec mcp":  false,
-		"/usr/bin/vim mcp.md":               false,
-		"node /Users/k/app/server.js --mcp": false,
+		"npm exec prettier":                                                              false,
+		"node /Users/k/app/mcp-notes.js":                                                 false, // not an npm exec server
+		"claude --mcp-config npm exec mcp":                                               false,
+		"/usr/bin/vim mcp.md":                                                            false,
+		"node /Users/k/app/server.js --mcp":                                              false,
 	} {
 		if got := IsMCPHelper(cmd); got != want {
 			t.Errorf("%q: got %v want %v", cmd, got, want)
@@ -51,6 +55,10 @@ func TestLeakedHelpers(t *testing.T) {
 		p(90, 91, 2*day, npm), p(91, 1, 2*day, "bash /h/bin/fm-watch.sh"),
 		// an agent whose arguments mention a firstmate path is still named as the agent
 		p(97, 98, 2*day, npm), p(98, 1, 2*day, "claude --dangerously-skip-permissions --add-dir /h/firstmate/state/x.inbox"),
+		// a godot-mcp node run by hand under a plain shell is not the launcher's child: never listed
+		p(93, 94, 2*day, node), p(94, 1, 2*day, "-zsh"),
+		// another MCP server, however old and orphaned
+		p(92, 1, 9*day, "npm exec @modelcontextprotocol/server-everything-mcp"),
 		// not a helper, however old and orphaned
 		p(95, 1, 9*day, "node /Users/k/app/server.js"), p(96, 1, 9*day, "claude"),
 	}

@@ -119,7 +119,7 @@ func exeBase(cmd string) string {
 var (
 	signalProc = syscall.Kill
 	settleWait = 3 * time.Second
-	sampleGap  = 2 * time.Second
+	clockNow   = time.Now
 )
 
 func selfPID() int { return os.Getpid() }

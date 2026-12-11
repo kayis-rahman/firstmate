@@ -46,7 +46,7 @@ esac
 // signals sent. A pid counts as gone once gone returns true for it.
 func quick(t *testing.T, gone func(pid int) bool) *[][2]int {
 	t.Helper()
-	oldSig, oldSettle, oldGap := signalProc, settleWait, sampleGap
+	oldSig, oldSettle := signalProc, settleWait
 	var sent [][2]int
 	signalProc = func(pid int, sig syscall.Signal) error {
 		if sig == 0 {
@@ -58,8 +58,8 @@ func quick(t *testing.T, gone func(pid int) bool) *[][2]int {
 		sent = append(sent, [2]int{pid, int(sig)})
 		return nil
 	}
-	settleWait, sampleGap = 50*time.Millisecond, 0
-	t.Cleanup(func() { signalProc, settleWait, sampleGap = oldSig, oldSettle, oldGap })
+	settleWait = 50 * time.Millisecond
+	t.Cleanup(func() { signalProc, settleWait = oldSig, oldSettle })
 	return &sent
 }
 

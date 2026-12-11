@@ -1,7 +1,9 @@
 package hygiene
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -19,11 +21,16 @@ const (
 	// the sweep removes it, and gradleCacheDeepDays the same under deep pressure.
 	gradleCacheDays     = 30
 	gradleCacheDeepDays = 7
+	// daemonIdleWindow is how long a daemon's CPU time must have stood still,
+	// across sweeps, before it counts as idle.
+	daemonIdleWindow = 30 * time.Minute
+	daemonIdleFile   = "hygiene-daemon-idle.json"
 )
 
 // gradleProcs sorts the Gradle-related processes of a process table.
 type gradleProcs struct {
 	clients []psProc // wrapper and launcher processes: a build is running
+	ides    []psProc // Android Studio, IntelliJ and other tooling-API clients: a build may run with no client process
 	daemons []psProc
 	kotlin  []psProc
 }
@@ -37,6 +44,8 @@ func ClassifyGradle(procs []psProc) (g gradleProcs) {
 			g.daemons = append(g.daemons, p)
 		case strings.Contains(p.cmd, kotlinDaemonClass):
 			g.kotlin = append(g.kotlin, p)
+		case isIDEClient(p.cmd):
+			g.ides = append(g.ides, p)
 		case strings.Contains(p.cmd, "org.gradle.wrapper.GradleWrapperMain"),
 			strings.Contains(p.cmd, "org.gradle.launcher.GradleMain"),
 			exeBase(p.cmd) == "gradle", exeBase(p.cmd) == "gradlew":
@@ -56,19 +65,45 @@ func GradleDaemonVersion(cmd string) string {
 	return ""
 }
 
-// IdleSince returns the processes of the first reading whose CPU time did not
-// move in the second: they did no work in between.
-func IdleSince(first, second []psProc) (idle []psProc) {
-	now := map[int]string{}
-	for _, p := range second {
-		now[p.pid] = p.cpu
-	}
-	for _, p := range first {
-		if cpu, ok := now[p.pid]; ok && cpu == p.cpu {
-			idle = append(idle, p)
+var ideMarkers = []string{"Android Studio", "IntelliJ", "/Contents/MacOS/studio", "/Contents/MacOS/idea", "vscode-gradle", "redhat.java", "buildship"}
+
+// isIDEClient reports an IDE or editor plugin that drives Gradle through the
+// tooling API, so a build can run with no gradle client process.
+func isIDEClient(cmd string) bool {
+	for _, m := range ideMarkers {
+		if strings.Contains(cmd, m) {
+			return true
 		}
 	}
-	return idle
+	return false
+}
+
+type idleMark struct {
+	PID   int    `json:"pid"`
+	Start int64  `json:"start"`
+	CPU   string `json:"cpu"`
+	Since int64  `json:"since"`
+}
+
+// DaemonIdleFor says how long each process's CPU time has stood still, from the
+// readings of earlier sweeps (prev) and this one. A process is matched by pid and
+// start time; a first sighting, or any CPU movement, restarts its idle time.
+// marks is what to keep for the next sweep.
+func DaemonIdleFor(prev []idleMark, procs []psProc, now time.Time) (idle map[int]time.Duration, marks []idleMark) {
+	idle = map[int]time.Duration{}
+	for _, p := range procs {
+		start := now.Add(-p.age).Unix()
+		since := now.Unix()
+		for _, m := range prev {
+			if d := m.Start - start; m.PID == p.pid && m.CPU == p.cpu && d >= -5 && d <= 5 {
+				since = m.Since
+				break
+			}
+		}
+		marks = append(marks, idleMark{p.pid, start, p.cpu, since})
+		idle[p.pid] = now.Sub(time.Unix(since, 0))
+	}
+	return idle, marks
 }
 
 // gradleStopper finds the gradle executable that stops daemons of one version:
@@ -92,36 +127,47 @@ func gradleStopper(gradleHome, version string) string {
 
 func (e *env) gradleHome() string { return filepath.Join(e.userHome, ".gradle") }
 
-// gradleReading reads the process table twice, a moment apart, and returns the
-// current Gradle processes with the ones that did no work in between.
-func gradleReading() (g gradleProcs, idle map[int]bool, err error) {
-	first, err := listProcs()
+// gradleReading reads the process table and returns the current Gradle
+// processes with how long each daemon's CPU time has stood still, tracked across
+// sweeps in the state folder.
+func (e *env) gradleReading() (g gradleProcs, idle map[int]time.Duration, err error) {
+	procs, err := listProcs()
 	if err != nil {
 		return g, nil, err
 	}
-	g = ClassifyGradle(first)
-	idle = map[int]bool{}
-	if len(g.daemons)+len(g.kotlin) == 0 {
-		return g, idle, nil
+	g = ClassifyGradle(procs)
+	daemons := append(append([]psProc{}, g.daemons...), g.kotlin...)
+	path := ""
+	var prev []idleMark
+	if e.state != "" {
+		path = filepath.Join(e.state, daemonIdleFile)
+		if b, rerr := os.ReadFile(path); rerr == nil {
+			_ = json.Unmarshal(b, &prev)
+		}
 	}
-	time.Sleep(sampleGap)
-	second, err := listProcs()
-	if err != nil {
-		return g, nil, err
-	}
-	for _, p := range IdleSince(append(append([]psProc{}, g.daemons...), g.kotlin...), second) {
-		idle[p.pid] = true
+	idle, marks := DaemonIdleFor(prev, daemons, clockNow())
+	if path != "" && (len(prev) > 0 || len(marks) > 0) {
+		if b, merr := json.Marshal(marks); merr == nil {
+			_ = os.WriteFile(path, b, 0o644)
+		}
 	}
 	return g, idle, nil
 }
 
-// sweepGradleDaemons stops the Gradle and Kotlin daemons that did no work over
-// two readings, and only while no Gradle build client is running. A Gradle
+func isIdle(d time.Duration) bool { return d >= daemonIdleWindow }
+
+func notIdleReason(d time.Duration) string {
+	return fmt.Sprintf("not idle for %s yet (CPU time unchanged for %s)", daemonIdleWindow, d.Round(time.Minute))
+}
+
+// sweepGradleDaemons stops the Gradle and Kotlin daemons whose CPU time has not
+// moved for 30 minutes of sweeps, and only while no Gradle build client and no
+// IDE is running. A Gradle
 // daemon is stopped with that version's own gradle --stop, and a Kotlin daemon
 // with SIGTERM; nothing is ever killed with SIGKILL, and a daemon that cannot be
 // stopped cleanly stays.
 func (e *env) sweepGradleDaemons() {
-	g, idle, err := gradleReading()
+	g, idle, err := e.gradleReading()
 	if err != nil {
 		fmt.Fprintf(e.out, "skip gradle daemons: %v\n", err)
 		return
@@ -133,13 +179,17 @@ func (e *env) sweepGradleDaemons() {
 		fmt.Fprintf(e.out, "skip gradle daemons: a gradle build is running (pid %d)\n", g.clients[0].pid)
 		return
 	}
+	if len(g.ides) > 0 {
+		fmt.Fprintf(e.out, "skip gradle daemons: an IDE may be driving them (pid %d)\n", g.ides[0].pid)
+		return
+	}
 	stopped := map[string]bool{} // versions already stopped
 	for _, p := range g.daemons {
 		v := GradleDaemonVersion(p.cmd)
 		label := fmt.Sprintf("gradle daemon pid=%d version=%s age=%s", p.pid, v, p.age.Round(time.Minute))
 		switch {
-		case !idle[p.pid]:
-			fmt.Fprintf(e.out, "skip %s: busy (its CPU time moved)\n", label)
+		case !isIdle(idle[p.pid]):
+			fmt.Fprintf(e.out, "skip %s: %s\n", label, notIdleReason(idle[p.pid]))
 			continue
 		case !e.yes:
 			fmt.Fprintf(e.out, "would stop %s [gradle --stop]\n", label)
@@ -167,8 +217,8 @@ func (e *env) sweepGradleDaemons() {
 	for _, p := range g.kotlin {
 		label := fmt.Sprintf("kotlin daemon pid=%d age=%s", p.pid, p.age.Round(time.Minute))
 		switch {
-		case !idle[p.pid]:
-			fmt.Fprintf(e.out, "skip %s: busy (its CPU time moved)\n", label)
+		case !isIdle(idle[p.pid]):
+			fmt.Fprintf(e.out, "skip %s: %s\n", label, notIdleReason(idle[p.pid]))
 		case !e.yes:
 			fmt.Fprintf(e.out, "would stop %s [SIGTERM]\n", label)
 		case signalProc(p.pid, 15) != nil || !waitGone(p.pid):
@@ -181,18 +231,20 @@ func (e *env) sweepGradleDaemons() {
 
 var gradleVersionDir = regexp.MustCompile(`^\d+(\.\d+)+(-[A-Za-z0-9.]+)?$`)
 
-// gradleBusy says why Gradle's caches must stay for now: a build client is
-// running, or a daemon did work over a moment's reading.
-func gradleBusy() string {
-	g, idle, err := gradleReading()
+// gradleBusy says why Gradle's caches must stay for now: a build client or an
+// IDE is running, or a daemon has not been idle for the whole window.
+func (e *env) gradleBusy() string {
+	g, idle, err := e.gradleReading()
 	switch {
 	case err != nil:
 		return err.Error()
 	case len(g.clients) > 0:
 		return fmt.Sprintf("a gradle build is running (pid %d)", g.clients[0].pid)
+	case len(g.ides) > 0:
+		return fmt.Sprintf("an IDE may be running a build (pid %d)", g.ides[0].pid)
 	}
 	for _, p := range append(append([]psProc{}, g.daemons...), g.kotlin...) {
-		if !idle[p.pid] {
+		if !isIdle(idle[p.pid]) {
 			return fmt.Sprintf("a gradle or kotlin daemon is busy (pid %d)", p.pid)
 		}
 	}
@@ -207,6 +259,8 @@ func gradleClientBusy() string {
 	}
 	if g := ClassifyGradle(procs); len(g.clients) > 0 {
 		return fmt.Sprintf("a gradle build is running (pid %d)", g.clients[0].pid)
+	} else if len(g.ides) > 0 {
+		return fmt.Sprintf("an IDE may be running a build (pid %d)", g.ides[0].pid)
 	}
 	return ""
 }
@@ -248,7 +302,7 @@ func (e *env) sweepGradleCaches() {
 	if len(buildCaches)+len(units) == 0 {
 		return
 	}
-	if why := gradleBusy(); why != "" {
+	if why := e.gradleBusy(); why != "" {
 		fmt.Fprintf(e.out, "skip gradle caches %s: %s\n", caches, why)
 		return
 	}
