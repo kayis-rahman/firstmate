@@ -1,0 +1,52 @@
+rc=0
+{
+  "hooks": {
+    "Stop": [
+      {
+        "x": 1
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'{run-worktree}/bin/fm-busy-event.sh' apply '/private/var/folders/hd/7lbv4q857kv56nl8fdbnpbkr0000gn/T/tmp.aYj3cf5w7O/w-go/st' 't1' idle --gen '3' --source devin-hook --event stop >/dev/null 2>&1 && touch '/private/var/folders/hd/7lbv4q857kv56nl8fdbnpbkr0000gn/T/tmp.aYj3cf5w7O/w-go/st/t1.turn-ended'; true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'{run-worktree}/bin/fm-busy-event.sh' apply '/private/var/folders/hd/7lbv4q857kv56nl8fdbnpbkr0000gn/T/tmp.aYj3cf5w7O/w-go/st' 't1' busy --gen '3' --source devin-hook --event user-prompt-submit >/dev/null 2>&1 || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'{run-worktree}/bin/fm-busy-event.sh' apply '/private/var/folders/hd/7lbv4q857kv56nl8fdbnpbkr0000gn/T/tmp.aYj3cf5w7O/w-go/st' 't1' idle --gen '3' --source devin-hook --event session-end >/dev/null 2>&1 || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "model": "m",
+  "n": 1.50,
+  "u": "é",
+  "attribution": false,
+  "read_config_from": {
+    "claude": false
+  }
+}
+600
+jq: parse error: Object keys must be strings at line 1, column 2
+rc=0
+t1.devin-config.json
