@@ -401,9 +401,41 @@ func ParseLavish(out string) (res []lavishSession) {
 
 // endLavish ends a session by key through the Lavish server, because the CLI's
 // own end command needs the file to exist.
+// The recorded URL host can be an old LAN address or tailnet name that no longer
+// reaches this Mac, so the loopback server on the same port is tried first and
+// the recorded host stays as the fallback.
 func endLavish(s lavishSession) error {
+	var first error
+	for _, base := range lavishBases(s) {
+		err := postLavishEnd(base, s.key)
+		if err == nil {
+			return nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// lavishBases lists the servers to ask, local first, without repeats.
+func lavishBases(s lavishSession) []string {
+	bases := []string{s.base}
+	if u, err := url.Parse(s.base); err == nil {
+		local := u.Scheme + "://127.0.0.1"
+		if p := u.Port(); p != "" {
+			local += ":" + p
+		}
+		if local != s.base {
+			bases = []string{local, s.base}
+		}
+	}
+	return bases
+}
+
+func postLavishEnd(base, key string) error {
 	c := http.Client{Timeout: 15 * time.Second}
-	resp, err := c.Post(s.base+"/api/"+s.key+"/end", "application/json", bytes.NewReader([]byte("{}")))
+	resp, err := c.Post(base+"/api/"+key+"/end", "application/json", bytes.NewReader([]byte("{}")))
 	if err != nil {
 		return err
 	}

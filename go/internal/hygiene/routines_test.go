@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,6 +120,21 @@ help[1]: Run something
 	if len(got) != 3 || got[0].file != "/tmp/a b/index.html" || got[0].key != "4d6b" || got[0].base != "http://192.168.0.87:4387" ||
 		got[1].file != "/tmp/c,d/index.html" || got[1].status != "feedback" || got[2].status != "ended" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestEndLavishUsesLocalServer(t *testing.T) {
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { path = r.URL.Path }))
+	defer srv.Close()
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	s := lavishSession{key: "ab12", base: "http://lavish-host-gone.invalid:" + port}
+	if err := endLavish(s); err != nil || path != "/api/ab12/end" {
+		t.Fatalf("err=%v path=%q", err, path)
+	}
+	down := lavishSession{key: "ab12", base: "http://lavish-host-gone.invalid:1"}
+	if err := endLavish(down); err == nil {
+		t.Fatal("no server anywhere must stay a skip")
 	}
 }
 
