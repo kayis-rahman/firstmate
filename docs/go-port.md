@@ -299,7 +299,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-hook-host-lib.sh | 36 | sourced | library | shell |
 | bin/fm-host-mirror.sh | 334 | executed | helper | shell |
 | bin/fm-housekeeping.sh | 265 | executed | helper | ported (full parity) |
-| bin/fm-heavy-slot.sh | 35 | executed | helper | direct-go (new, builds bin/go-pilot/heavy-slot on first use) |
+| bin/fm-heavy-slot.sh | 41 | executed | helper | direct-go (new, builds bin/go-pilot/heavy-slot on first use) |
 | bin/fm-kill-guard.sh | 41 | executed | helper | direct-go (new, builds bin/go-pilot/kill-guard on first use) |
 | bin/fm-image-gen.sh | 5 | executed | helper | direct-go (pre-existing) |
 | bin/fm-inactive-reconcile.sh | 871 | executed | helper | shell |

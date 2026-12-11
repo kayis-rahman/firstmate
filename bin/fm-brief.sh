@@ -717,7 +717,7 @@ TASK_SECTION=${TASK_SECTION%$'\n'}
 IMAGE_GEN_RULE='For local image generation, use `bin/fm-image-gen.sh` instead of invoking an image engine directly.'
 
 # shellcheck disable=SC2016 # Backticks are literal generated brief text.
-HEAVY_SLOT_RULE='Before any heavy local job (Godot, xcodebuild, an emulator or simulator, gradle, remotion), wrap it as `bin/fm-heavy-slot.sh run <kind> -- <command>` so the fleet runs one at a time in arrival order; do not write your own wait-slot script or process-regex check. `bin/fm-heavy-slot.sh status` shows who holds the slot.'
+HEAVY_SLOT_RULE='Before any heavy local job (Godot, xcodebuild, an emulator or simulator, gradle, remotion), wrap it as `bin/fm-heavy-slot.sh run <kind> -- <command>` so the fleet shares the pool in arrival order (up to three jobs, one iPhone simulator and one Android emulator at a time); do not write your own wait-slot script or process-regex check. `bin/fm-heavy-slot.sh status` shows who holds a slot.'
 
 # One shared string keeps the ship and scout infrastructure rule identical.
 # Rule 2 governs file edits, so it does not prohibit pool administration.

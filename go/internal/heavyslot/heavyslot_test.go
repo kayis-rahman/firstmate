@@ -171,3 +171,187 @@ func TestReleaseByPID(t *testing.T) {
 		t.Fatal("holder remains")
 	}
 }
+
+// holdWith starts waiter goroutines and waits until each is queued.
+func queued(t *testing.T, l *Lock, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s, _ := l.Status()
+		if len(s.Queue) == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("queue never reached %d: %+v", n, s.Queue)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func cappedLock(t *testing.T) *Lock {
+	l := NewWithConfig(t.TempDir(), DefaultConfig())
+	l.Poll = 5 * time.Millisecond
+	return l
+}
+
+func TestKindCapLetsOtherKindsPassAndKeepsPlace(t *testing.T) {
+	l := cappedLock(t)
+	me := os.Getpid()
+	ctx := context.Background()
+	sim1, err := l.Acquire(ctx, "xcodebuild", me, me, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 4)
+	go func() {
+		e, err := l.Acquire(ctx, "xctest", me, me, 10*time.Second)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		got <- "xctest"
+		_, _ = l.Release(e.ID)
+	}()
+	queued(t, l, 1)
+	// Behind the blocked simulator waiter: a game test and an Android build pass it.
+	for _, k := range []string{"godot", "gradle"} {
+		e, err := l.Acquire(ctx, k, me, me, time.Second)
+		if err != nil {
+			t.Fatalf("%s must run beside the simulator job: %v", k, err)
+		}
+		defer l.Release(e.ID) //nolint:errcheck
+	}
+	select {
+	case k := <-got:
+		t.Fatalf("%s started while the simulator was held", k)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, err := l.Release(sim1.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Total is full (godot, gradle) minus nothing: sim1 left, so the simulator waiter has room now.
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter held back only by its kind cap was starved")
+	}
+}
+
+func TestEarlierWaiterGoesFirstWhenBothFit(t *testing.T) {
+	l := cappedLock(t)
+	l.Cfg.Capacity = 1
+	me := os.Getpid()
+	ctx := context.Background()
+	first, _ := l.Acquire(ctx, "godot", me, me, time.Second)
+	order := make(chan string, 2)
+	for _, k := range []string{"gradle", "godot"} {
+		go func(k string) {
+			e, err := l.Acquire(ctx, k, me, me, 10*time.Second)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			order <- k
+			time.Sleep(20 * time.Millisecond)
+			_, _ = l.Release(e.ID)
+		}(k)
+		n := 1
+		if k == "godot" {
+			n = 2
+		}
+		queued(t, l, n)
+	}
+	_, _ = l.Release(first.ID)
+	if a, b := <-order, <-order; a != "gradle" || b != "godot" {
+		t.Fatalf("order = %s,%s want gradle,godot", a, b)
+	}
+}
+
+func TestSimulatorWaiterNeverExceedsItsCap(t *testing.T) {
+	l := cappedLock(t)
+	l.Poll = 2 * time.Millisecond
+	me := os.Getpid()
+	var mu sync.Mutex
+	sims, peak := 0, 0
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		kind := []string{"xcodebuild", "godot", "xctest", "gradle"}[i%4]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e, err := l.Acquire(context.Background(), kind, me, me, 30*time.Second)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			isSim := kind == "xcodebuild" || kind == "xctest"
+			mu.Lock()
+			if isSim {
+				sims++
+			}
+			if sims > peak {
+				peak = sims
+			}
+			mu.Unlock()
+			time.Sleep(3 * time.Millisecond)
+			mu.Lock()
+			if isSim {
+				sims--
+			}
+			mu.Unlock()
+			_, _ = l.Release(e.ID)
+		}()
+	}
+	wg.Wait()
+	if peak != 1 {
+		t.Fatalf("peak simulator jobs = %d, want exactly 1", peak)
+	}
+}
+
+func TestLongHoldIsReportedOnceAndNeverKilled(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.WarnDefault = 10 * time.Minute
+	cfg.WarnByKind["gradle"] = time.Minute
+	l := NewWithConfig(t.TempDir(), cfg)
+	now := time.Now()
+	l.Now = func() time.Time { return now }
+	me := os.Getpid()
+	godot, _ := l.Acquire(context.Background(), "godot", me, me, time.Second)
+	gradle, _ := l.Acquire(context.Background(), "gradle", me, me, time.Second)
+	if got, _ := l.TakeLongHolds(); len(got) != 0 {
+		t.Fatalf("fresh holders reported: %+v", got)
+	}
+	now = now.Add(2 * time.Minute)
+	got, _ := l.TakeLongHolds()
+	if len(got) != 1 || got[0].ID != gradle.ID || got[0].Held.Truncate(time.Second) != 2*time.Minute || got[0].Warn != time.Minute {
+		t.Fatalf("want only the gradle holder past its own 1m age, got %+v", got)
+	}
+	if again, _ := l.TakeLongHolds(); len(again) != 0 {
+		t.Fatalf("holder reported twice: %+v", again)
+	}
+	now = now.Add(10 * time.Minute)
+	got, _ = l.TakeLongHolds()
+	if len(got) != 1 || got[0].ID != godot.ID {
+		t.Fatalf("godot must be reported once at its default age, got %+v", got)
+	}
+	if s, _ := l.Status(); len(s.Holders) != 2 {
+		t.Fatalf("a long holder must keep its slot: %+v", s.Holders)
+	}
+	if _, long := l.IsLong(godot); !long {
+		t.Fatal("status must still flag the long holder")
+	}
+}
+
+func TestWarnOffNeverReports(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.WarnByKind["godot"] = 0
+	l := NewWithConfig(t.TempDir(), cfg)
+	now := time.Now()
+	l.Now = func() time.Time { return now }
+	me := os.Getpid()
+	_, _ = l.Acquire(context.Background(), "godot", me, me, time.Second)
+	now = now.Add(72 * time.Hour)
+	if got, _ := l.TakeLongHolds(); len(got) != 0 {
+		t.Fatalf("warn off still reported: %+v", got)
+	}
+}
