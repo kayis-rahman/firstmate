@@ -15,6 +15,14 @@ Picked helper set (all at full parity):
 - `test-tap-verify` (`bin/fm-test-tap-verify.sh` -> `go/cmd/fm-test-tap-verify`)
 - `lint-workflows` (`bin/fm-lint-workflows.sh` -> `go/cmd/fm-lint-workflows`)
 
+Phase 3 batch 1 (all at full parity):
+
+- `branch-prompt` (`bin/fm-branch-prompt.sh` -> `go/cmd/fm-branch-prompt`)
+- `ci-budget-warn` (`bin/fm-ci-budget-warn.sh` -> `go/cmd/fm-ci-budget-warn`)
+- `ensure-agents-md` (`bin/fm-ensure-agents-md.sh` -> `go/cmd/fm-ensure-agents-md`)
+- `housekeeping` (`bin/fm-housekeeping.sh` -> `go/cmd/fm-housekeeping`)
+- `devin-config` (`bin/fm-devin-config.sh` -> `go/cmd/fm-devin-config`)
+
 Pre-existing non-helper or direct-Go binaries in `go/cmd/`:
 
 - `fm-image-gen` (`bin/fm-image-gen.sh`), `fm-discord-relay`, and `fm-discord-pump` already invoke Go directly.
@@ -42,10 +50,8 @@ Next candidates, with the reason each waits:
 
 - `git-strip-ai-trailers`: runs on every task commit, but its hook installer rewrites git hook configuration and needs a change of its own.
 - `agy-trust`: runs on every Antigravity spawn, but it enforces a trust scope boundary and deserves a dedicated parity review.
-- `devin-config`: small, but only runs for Devin workers.
 - `jev-mem-guard`: a shell wrapper over Python, so porting it means porting the whole Python tool.
 - `lavish-url`: depends on `bin/fm-lavish-url.py`, which ports with it.
-- `branch-prompt`, `ci-budget-warn`, `ensure-agents-md`, `housekeeping`: self-contained but run rarely or only in CI.
 - `operational-input`: runs constantly, but it is also a sourced library, so it is out of the helper rule.
 
 ## Helper parity results
@@ -91,6 +97,54 @@ Known differences from the shell path:
 - `lavish-capture` words a missing board directory error differently.
 - `discord-front-desk-gate` ends the header at a NUL byte as macOS bash does, while bash 5 drops the NUL and reads on.
 
+### Phase 3 batch 1
+
+The five helpers are the small self-contained ones that remained after phase 2.
+`git-strip-ai-trailers` and `agy-trust` stay out of this batch because they sit on every commit and every Gemini launch and each gets its own review.
+The proof is a side-by-side run of the shell script and the Go binary, through the same shell entry point without and with `config/go-pilot`, on identical sandboxes.
+A case passes only when exit status, stdout, and every file written or removed under the sandbox are byte-identical.
+Cases cover the help and usage paths, refusals, hostile inputs, and the bash quirks the shell shows.
+
+| Tool | Differential cases | Identical in exit, stdout, files | Stderr wording differs | Go unit tests | Status |
+| --- | --- | --- | --- | --- | --- |
+| devin-config | 112 | 112 | 11 | 5 | full parity |
+| ensure-agents-md | 187 | 187 | 3 | 4 | full parity |
+| ci-budget-warn | 109 | 109 | 30 | 5 | full parity |
+| branch-prompt | 43 | 42 | 0 | 3 | full parity |
+| housekeeping | 103 | 103 | 0 | 4 | full parity |
+
+The branch-prompt case that differs is a closed stdout, listed below.
+The housekeeping cases are 34 `scan`, 45 `apply` and 24 `check`, `arm`, usage and record cases, run against stub `gh-axi`, `lsof`, `du`, `df`, `ps`, and a copied code root; the ids of the process rows hash a live pid and the branch deletion message prints a commit id, so the differential normalizes those two values.
+
+Existing suites that exercise these scripts, all passing in default shell mode:
+
+| Suite | Shell passes |
+| --- | --- |
+| `tests/fm-ensure-agents-md.test.sh` | 18 |
+| `tests/fm-housekeeping.test.sh` | 1 (PASS summary) |
+| `tests/fm-devin-harness.test.sh` | 7 |
+| `tests/fm-branch-supervision.test.sh` | 39 |
+| `tests/fm-pi-branch-extension.test.sh` | 52 |
+| `tests/fm-ci-workflow.test.sh` | 19 |
+| `tests/fm-brief.test.sh` | 48 |
+| `tests/fm-go-pilot.test.sh` | 7 |
+| `tests/fm-update-go-check.test.sh` | 2 |
+| `tests/fm-update.test.sh` | 20 |
+
+These suites also pass with a scratch `config/go-pilot` listing the five tools, but most of them set their own `FM_HOME` or config override, so only `tests/fm-housekeeping.test.sh` was observed reaching the Go binary (12 invocations); the differential above is the proof for the rest.
+`tests/fm-go-pilot.test.sh` now also checks that each of the five shell entry points hands off to Go and passes the caller's stdin through.
+`go/internal/branchprompt` additionally has a unit test that compares the Go output with the shell output byte for byte.
+
+Known differences from the shell path:
+
+- Missing-argument usage lines in `devin-config` and `ensure-agents-md` omit bash's script path and line number.
+- `devin-config` words jq's parse errors for malformed JSON in its own way (6 inputs) and keeps jq's exit status 5; valid input is rendered exactly as jq 1.7.1 does, including number canonicalization, key order, and escapes.
+- `ci-budget-warn` needs no python3: where the embedded Python crashed with a traceback before the script printed `failed to parse`, Go prints only the `failed to parse` line, with the same exit status.
+- Operating system error text for permission failures (`grep`, `head`, `tail`, `mktemp`) differs between the shell tools and Go.
+- `branch-prompt` with a closed stdout exits 0 where bash exits 1, because the Go runtime reopens closed standard descriptors.
+- `branch-prompt` judges a whitespace-only include with Go's Unicode whitespace, which matches bash `tr` on macOS but can differ under another locale.
+- Quirks kept as they are, not fixed: `housekeeping` skips process lines with a padded pid and its `apply` branch path keeps the doubled backslashes that make the `.git` check and the dry-run line differ from what the source intends; a fix belongs in a follow-up for both paths together.
+
 ## Upstream sync check
 
 The 2026-12-04 merge of upstream/main changed no shell script that has a Go port: of the ported and Go-routed scripts, only the comment in `bin/fm-env-lib.sh` differs from upstream, and `go/internal/envx` has no key list to update. The pane-park Go code calls `bin/fm-park.sh` only through `lease`, `triggers` and `resume`, whose contracts are unchanged. Scripts added by upstream appear below as shell.
@@ -126,7 +180,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-bearings-snapshot.sh | 770 | executed | later-ops | shell |
 | bin/fm-bootstrap.sh | 1927 | executed | later-ops | shell |
 | bin/fm-branch-outcome.sh | 907 | executed | helper | shell |
-| bin/fm-branch-prompt.sh | 201 | executed | helper | shell |
+| bin/fm-branch-prompt.sh | 219 | executed | helper | ported (full parity) |
 | bin/fm-branch-report.sh | 160 | executed | helper | shell |
 | bin/fm-brief-heading-lib.sh | 95 | sourced | library | shell |
 | bin/fm-brief.sh | 933 | executed | core-lifecycle | shell |
@@ -139,7 +193,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-check-lib.sh | 74 | sourced | library | shell |
 | bin/fm-check-register.sh | 42 | executed | helper | shell |
 | bin/fm-check-unregister.sh | 52 | executed | helper | shell |
-| bin/fm-ci-budget-warn.sh | 140 | executed | helper | shell |
+| bin/fm-ci-budget-warn.sh | 158 | executed | helper | ported (full parity) |
 | bin/fm-classify-lib.sh | 3312 | sourced | library | shell |
 | bin/fm-claude-account-quota.sh | 52 | executed | helper | shell |
 | bin/fm-claude-stop-autoarm.sh | 822 | executed | later-ops | shell |
@@ -159,7 +213,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-cursor-lib.sh | 293 | sourced | library | shell |
 | bin/fm-decision-api.sh | 216 | executed | helper | shell |
 | bin/fm-decision-hold.sh | 232 | executed | helper | shell |
-| bin/fm-devin-config.sh | 59 | executed | helper | shell |
+| bin/fm-devin-config.sh | 77 | executed | helper | ported (full parity) |
 | bin/fm-discord-front-desk-gate.sh | 38 | executed | helper | ported (full parity) |
 | bin/fm-discord-poll.sh | 38 | executed | helper | shell |
 | bin/fm-disk-limits-lib.sh | 32 | sourced | library | shell |
@@ -167,7 +221,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-dispatch-resolve.sh | 799 | executed | helper | shell |
 | bin/fm-doc-audience-check.sh | 269 | executed | helper | shell |
 | bin/fm-dod-lib.sh | 1292 | sourced | library | shell |
-| bin/fm-ensure-agents-md.sh | 269 | executed | helper | shell |
+| bin/fm-ensure-agents-md.sh | 287 | executed | helper | ported (full parity) |
 | bin/fm-env-cause.sh | 107 | executed | helper | ported (full parity) |
 | bin/fm-env-lib.sh | 33 | sourced | library | pilot-only (sourced lib, not routed) |
 | bin/fm-exclude-tools-lib.sh | 64 | sourced | library | shell |
@@ -202,7 +256,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-home-summary-refresh.sh | 257 | executed | helper | shell |
 | bin/fm-hook-host-lib.sh | 36 | sourced | library | shell |
 | bin/fm-host-mirror.sh | 334 | executed | helper | shell |
-| bin/fm-housekeeping.sh | 247 | executed | helper | shell |
+| bin/fm-housekeeping.sh | 265 | executed | helper | ported (full parity) |
 | bin/fm-heavy-slot.sh | 35 | executed | helper | direct-go (new, builds bin/go-pilot/heavy-slot on first use) |
 | bin/fm-image-gen.sh | 5 | executed | helper | direct-go (pre-existing) |
 | bin/fm-inactive-reconcile.sh | 871 | executed | helper | shell |
