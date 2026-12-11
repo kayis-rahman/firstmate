@@ -105,15 +105,15 @@
 //	                  tied to a project keeps every project folder. A booted
 //	                  simulator alone keeps nothing, and simulators are never
 //	                  touched.
-//	android build     Gradle and Kotlin daemons whose CPU time barely moved for 30
-//	leftovers         minutes of sweeps (tracked in the state folder) are stopped
+//	android build     Gradle and Kotlin daemons whose CPU time does not advance
+//	leftovers         over a 2-second sample within the sweep are stopped
 //	                  while no Gradle build and no Android Studio, IntelliJ or
 //	                  other IDE client runs: gradle --stop of the
 //	                  daemon's own version, SIGTERM for Kotlin, never SIGKILL. In
 //	                  ~/.gradle/caches, build-cache files, transforms-* and jars-*
 //	                  entries, and per-version caches unchanged for 30 days (7
 //	                  under deep pressure) are removed while no build or IDE runs and
-//	                  no daemon moved within 30 minutes;
+//	                  no daemon's CPU time advances during the sample;
 //	                  modules-2 and wrapper/ are never touched.
 //	leaked helpers    the npm exec @coding-solo/godot-mcp launcher and its sh and
 //	                  node children, older than 24 hours with no live agent, app,
