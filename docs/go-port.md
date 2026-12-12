@@ -206,13 +206,14 @@ The installers ran only against stubbed `uname`, `curl`, `sha256sum`, and `sleep
 | --- | --- | --- | --- | --- | --- |
 | agy-rules | 78 | 78 | 8 | 0 | full parity |
 | decision-hold | 147 | 147 | 2 | 0 | full parity |
-| install-actionlint | 48 | 48 | 3 | 2 (shared) | full parity |
-| install-shellcheck | 48 | 48 | 3 | 2 (shared) | full parity |
-| install-hc | 28 | 28 | 2 | 2 (shared) | full parity |
-| install-herdr | 35 | 35 | 2 | 2 (shared) | full parity |
+| install-actionlint | 48 | 48 | 3 | 3 (shared) | full parity |
+| install-shellcheck | 48 | 48 | 3 | 3 (shared) | full parity |
+| install-hc | 28 | 28 | 2 | 3 (shared) | full parity |
+| install-herdr | 35 | 35 | 2 | 3 (shared) | full parity |
 
 The shared installer unit test runs each shell installer and the Go installer with stubbed `uname`, `curl`, `sha256sum`, `tar`, and `install` on every supported platform and one unsupported platform, and fails when their exit status, stderr (including the expected checksum), or download, extract, and install calls differ.
-A second test sends `SIGINT` to each installer's process group mid-download and requires exit status 130 from both, the Go side 15 times per installer.
+A second test requires both twins to exit with the status bash gives a freshly installed binary that cannot run on the host.
+A third test sends `SIGINT` to each installer's process group mid-download and requires exit status 130 from both, the Go side 15 times per installer.
 
 Existing suites that exercise these scripts, with the same result in default shell mode and with a scratch `config/go-pilot` listing the six tools:
 
