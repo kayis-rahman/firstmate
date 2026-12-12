@@ -5,9 +5,13 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 var stubs = map[string]string{
@@ -93,6 +97,85 @@ func TestInstallersMatchShellScripts(t *testing.T) {
 		}
 		if verified != supported {
 			t.Errorf("%s: shell installer verified a download on %d platforms, want %d", tool, verified, supported)
+		}
+	}
+}
+
+// Ctrl-C reaches the whole process group mid-download: both twins must end with the
+// signal's status, not report the killed curl as a failed download.
+func TestInterruptedDownloadExitStatus(t *testing.T) {
+	bin := t.TempDir()
+	for name, body := range map[string]string{
+		"uname": stubs["uname"],
+		"curl":  `: >"$STUB_READY"; exec sleep 30`,
+	} {
+		if err := os.WriteFile(bin+"/"+name, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FM_HOME", t.TempDir())
+	t.Setenv("FM_CONFIG_OVERRIDE", "")
+	t.Setenv("STUB_OS", "Darwin")
+	t.Setenv("STUB_ARCH", "arm64")
+	if signal.Ignored(syscall.SIGINT) {
+		t.Skip("SIGINT is ignored here, so children cannot be interrupted")
+	}
+
+	status := func(argv ...string) int {
+		ready := t.TempDir() + "/ready"
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = append(os.Environ(), "STUB_READY="+ready, "RUNNER_TEMP="+t.TempDir())
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				t.Fatalf("%v never reached the download", argv)
+			}
+		}
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT); err != nil {
+			t.Fatal(err)
+		}
+		cmd.Wait()
+		ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
+		if ws.Signaled() {
+			return 128 + int(ws.Signal())
+		}
+		return ws.ExitStatus()
+	}
+
+	for _, tool := range []string{"actionlint", "shellcheck", "hc", "herdr"} {
+		// The binary finds its code root two levels above itself; give it the lint
+		// scripts the two lint installers read their version from.
+		root := t.TempDir()
+		built := root + "/bin/go-pilot/install-" + tool
+		if out, err := exec.Command("go", "build", "-o", built, "../../cmd/fm-install-"+tool).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, lint := range []string{"fm-lint.sh", "fm-lint-workflows.sh"} {
+			real, err := filepath.Abs("../../../bin/" + lint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(root+"/bin/"+lint, []byte("#!/bin/sh\nexec '"+real+"' \"$@\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		script := "../../../bin/fm-install-" + tool + ".sh"
+		if got := status(script, t.TempDir()); got != 130 {
+			t.Errorf("%s shell: exit %d, want 130", tool, got)
+		}
+		for i := 0; i < 15; i++ {
+			if got := status(built, t.TempDir()); got != 130 {
+				t.Errorf("%s go, run %d: exit %d, want 130", tool, i, got)
+				break
+			}
 		}
 	}
 }

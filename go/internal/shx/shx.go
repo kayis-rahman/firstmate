@@ -12,7 +12,12 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 )
+
+// signalGrace is how long a signal handler gets to exit when a child died of a
+// signal that may have been sent to the whole process group.
+const signalGrace = 500 * time.Millisecond
 
 // Run runs argv on this process's stdio and returns its shell exit status.
 func Run(argv ...string) int {
@@ -47,6 +52,13 @@ func status(err error, name string, stderr io.Writer) int {
 		return 0
 	case errors.As(err, &exit):
 		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			switch ws.Signal() {
+			case syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM:
+				// Ctrl-C and friends reach this process too. Like bash, let that
+				// signal end the run before the child's failure is acted on; a
+				// signal sent to the child alone just falls through after this.
+				time.Sleep(signalGrace)
+			}
 			return 128 + int(ws.Signal())
 		}
 		return exit.ExitCode()
