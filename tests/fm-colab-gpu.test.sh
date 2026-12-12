@@ -121,7 +121,7 @@ grep -q '^new .*--gpu T4' "$TMP/calls" && [ "$(up)" = 0 ] || fail "music should 
 pass "music rents a T4 and checks its prompts before renting"
 
 reset
-HOME="$TMP/nohome" HF_TOKEN= "$TOOL" sfx --prompts "$TMP/p.tsv" --out "$TMP/wav" > "$LOG" 2>&1 && fail "sfx ran without a Hugging Face sign-in"
+HOME="$TMP/nohome" HF_TOKEN='' "$TOOL" sfx --prompts "$TMP/p.tsv" --out "$TMP/wav" > "$LOG" 2>&1 && fail "sfx ran without a Hugging Face sign-in"
 grep -q 'hf auth login' "$LOG" && [ ! -e "$TMP/calls" ] || fail "sfx must stop before renting when no sign-in exists"
 pass "sfx stops before renting a runtime when Hugging Face is not signed in"
 

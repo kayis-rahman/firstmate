@@ -53,7 +53,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-osc7501.sh`          | Launch-driven [OSC 7501 worker status bridge](configuration.md#osc-7501-worker-status-reporting); its header owns commands and reporting rules |
 | `fm-test-run.sh`         | Behavior-test runner: selection, portable lanes, bounded concurrency, budgets, coverage guard, timing/JSON; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
 | `fm-ci-budget-warn.sh`   | Emit a warning-only annotation when a CI lane's measured command time crosses twenty minutes |
-| `fm-colab-gpu.sh`        | Run TRELLIS.2 3D mesh and texture jobs and Wan 2.2 video jobs on an on-demand Colab GPU, with idle stop and a sweep for leftover runtimes (colab-gpu.md owns usage) |
+| `fm-colab-gpu.sh`        | Run TRELLIS.2 3D mesh and texture, Wan 2.2 video, ACE-Step music and Stable Audio Open sound-effect jobs on an on-demand Colab GPU, with idle stop and a sweep for leftover runtimes (colab-gpu.md owns usage) |
 | `fm-kill-guard.sh`       | PreToolUse hook that denies Bash commands killing processes by name or pattern (`pkill`, `killall`, `kill` or `xargs kill` fed by `ps`/`pgrep`/`grep`); wired into Claude workers by `fm-spawn.sh` and the primary session by `.claude/settings.json`; its header owns the contract |
 | `fm-test-isolation-proof.sh` | Concurrent isolation harness and portable candidate set owner |
 | `fm-ensure-agents-md.sh` | Manually initialize project agent-memory files (see the helper's header and help) |
