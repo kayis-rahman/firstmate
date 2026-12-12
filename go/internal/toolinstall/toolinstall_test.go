@@ -101,6 +101,50 @@ func TestInstallersMatchShellScripts(t *testing.T) {
 	}
 }
 
+// A verified download whose binary cannot run here must end both twins with the
+// status bash gives the failed launch.
+func TestUnrunnableBinaryExitStatus(t *testing.T) {
+	bin := t.TempDir()
+	for name, body := range map[string]string{
+		"uname":     stubs["uname"],
+		"sha256sum": stubs["sha256sum"],
+		"curl":      stubs["curl"],
+		// Writes an ELF header with no program behind it where the archive member goes.
+		"tar": `for m in actionlint "shellcheck-v$STUB_VERSION/shellcheck"; do
+mkdir -p "$4/$(dirname "$m")"; printf '\177ELF\000\000\000\000' >"$4/$m"; done`,
+	} {
+		if err := os.WriteFile(bin+"/"+name, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	version, err := exec.Command("../../../bin/fm-lint.sh", "--required-version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FM_HOME", t.TempDir())
+	t.Setenv("FM_ROOT_OVERRIDE", "")
+	t.Setenv("FM_CONFIG_OVERRIDE", "")
+	t.Setenv("RUNNER_TEMP", t.TempDir())
+	t.Setenv("STUB_OS", "Linux")
+	t.Setenv("STUB_ARCH", "x86_64")
+	t.Setenv("STUB_LOG", os.DevNull)
+	t.Setenv("STUB_VERSION", strings.TrimSpace(string(version)))
+
+	for tool, l := range map[string]lintTool{"actionlint": actionlint, "shellcheck": shellcheck} {
+		t.Setenv("STUB_SUM", l.archives["Linux-x86_64"].sha256)
+		cmd := exec.Command("../../../bin/fm-install-"+tool+".sh", t.TempDir())
+		var exit *exec.ExitError
+		if err := cmd.Run(); !errors.As(err, &exit) {
+			t.Fatalf("%s shell: %v, want a failure", tool, err)
+		}
+		var stderr bytes.Buffer
+		if got := Run(tool, []string{t.TempDir()}, "../../..", &stderr); got != exit.ExitCode() {
+			t.Errorf("%s: go exit %d, shell exit %d\n%s", tool, got, exit.ExitCode(), stderr.String())
+		}
+	}
+}
+
 // Ctrl-C reaches the whole process group mid-download: both twins must end with the
 // signal's status, not report the killed curl as a failed download.
 func TestInterruptedDownloadExitStatus(t *testing.T) {

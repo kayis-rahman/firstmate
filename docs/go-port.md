@@ -235,6 +235,7 @@ In the scratch Go mode these suites reached the Go binaries of `agy-rules`, `ins
 Known differences from the shell path, all on stderr with matching exit status and files:
 
 - The installers' missing-destination usage line omits bash's script path and line number.
+- When a freshly installed actionlint or ShellCheck cannot run on the host, bash's refusal line names no script path or line number.
 - When the destination binary path is a directory, the installers name the failed launch as `permission denied` where bash says `is a directory`.
 - A missing or unreadable `AGENTS.md` makes `agy-rules` report a different `awk` source line number.
 - `decision-hold` words an unreadable decision file and a missing temporary directory with Go's operating system error text instead of `cat`'s and `mktemp`'s.

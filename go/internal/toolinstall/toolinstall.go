@@ -224,7 +224,9 @@ func (in *installer) lint(t lintTool, args []string) {
 		in.die("checksum mismatch for %s (expected %s, got %s)", archive, a.sha256, got)
 	}
 	must("tar", t.tarFlag, tmp+"/"+archive, "-C", tmp)
-	must(in.place(tmp+"/"+member, t.binary), t.versionFlag)
+	// bash launches the new build: its status for one that cannot run here
+	// depends on the errno and the bash version.
+	must("bash", "-ec", `"$0" "$@"; exit`, in.place(tmp+"/"+member, t.binary), t.versionFlag)
 }
 
 // fetch downloads a size-bounded asset and verifies it before anything is installed.
