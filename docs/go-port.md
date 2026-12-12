@@ -23,6 +23,12 @@ Phase 3 batch 1 (all at full parity):
 - `housekeeping` (`bin/fm-housekeeping.sh` -> `go/cmd/fm-housekeeping`)
 - `devin-config` (`bin/fm-devin-config.sh` -> `go/cmd/fm-devin-config`)
 
+Phase 3 batch 2 (all at full parity):
+
+- `agy-rules` (`bin/fm-agy-rules.sh` -> `go/cmd/fm-agy-rules`)
+- `decision-hold` (`bin/fm-decision-hold.sh` -> `go/cmd/fm-decision-hold`)
+- `install-actionlint`, `install-shellcheck`, `install-hc`, `install-herdr` (`bin/fm-install-<tool>.sh` -> `go/cmd/fm-install-<tool>`, shared logic in `go/internal/toolinstall`)
+
 Pre-existing non-helper or direct-Go binaries in `go/cmd/`:
 
 - `fm-image-gen` (`bin/fm-image-gen.sh`), `fm-discord-relay`, and `fm-discord-pump` already invoke Go directly.
@@ -48,6 +54,7 @@ Phase 2 applies the helper phase rule above, and within it prefers helpers that 
 
 Next candidates, with the reason each waits:
 
+- `git-push-guard`: next. It guards every push, so it gets its own task and review.
 - `jev-mem-guard`: a shell wrapper over Python, so porting it means porting the whole Python tool.
 - `lavish-url`: depends on `bin/fm-lavish-url.py`, which ports with it.
 - `operational-input`: runs constantly, but it is also a sourced library, so it is out of the helper rule.
@@ -187,6 +194,50 @@ Known differences from the shell path:
 - The Go version does not need `node`: the shell version refused with "node is required" when it was missing from `PATH`, and the store is now rewritten by Go code that reproduces `JSON.parse` then `JSON.stringify(value, null, 2)` (key order, number and string spelling, duplicate keys, lone surrogates), checked against Node's own output in the unit tests.
 - When writing the temporary replacement file fails part way, the Go version removes it; the shell version left it behind.
 
+### Phase 3 batch 2
+
+The last six small standalone helpers that load no other shell code and have suites that run them.
+The four installers share one Go package and keep their own shell entry points.
+The proof is the batch 1 method: each case runs through the same shell entry point without and with `config/go-pilot` on identical sandboxes, and passes only when exit status, stdout, the calls made to stubbed commands, and every file written or removed under the sandbox are identical.
+Every Go-mode case was confirmed to reach the Go binary.
+The installers ran only against stubbed `uname`, `curl`, `sha256sum`, and `sleep`, with a throwaway `HOME` and destination, so nothing was downloaded or installed on the machine.
+
+| Tool | Differential cases | Identical in exit, stdout, files | Stderr wording differs | Go unit tests | Status |
+| --- | --- | --- | --- | --- | --- |
+| agy-rules | 78 | 78 | 8 | 0 | full parity |
+| decision-hold | 147 | 147 | 2 | 0 | full parity |
+| install-actionlint | 48 | 48 | 3 | 1 (shared) | full parity |
+| install-shellcheck | 48 | 48 | 3 | 1 (shared) | full parity |
+| install-hc | 28 | 28 | 2 | 1 (shared) | full parity |
+| install-herdr | 35 | 35 | 2 | 1 (shared) | full parity |
+
+The shared installer unit test fails when a version pin or checksum changes in a shell installer or in Go but not both.
+
+Existing suites that exercise these scripts, with the same result in default shell mode and with a scratch `config/go-pilot` listing the six tools:
+
+| Suite | Passes |
+| --- | --- |
+| `tests/fm-agy-rules.test.sh` | 6 |
+| `tests/fm-bearings-board.test.sh` | 18 |
+| `tests/fm-install-herdr.test.sh` | 1 |
+| `tests/fm-lint-workflows.test.sh` | 16 |
+| `tests/fm-lint.test.sh` | 63 |
+| `tests/fm-ci-workflow.test.sh` | 19 |
+| `tests/fm-backend-hc-smoke.test.sh` | 6 |
+| `tests/fm-go-pilot.test.sh` | 7 |
+
+In the scratch Go mode these suites reached the Go binaries of `agy-rules`, `install-actionlint`, `install-shellcheck`, and `install-herdr`; the differential above is the proof for `decision-hold` and `install-hc`.
+`tests/fm-backend-hc-appdetect-smoke.test.sh` stops at its fifth case in both modes with a worker-launch refusal from `bin/fm-spawn.sh`, which this batch does not change.
+`tests/fm-captain-hold-lifecycle.test.sh` was not run on the porting host, because the host's process-kill guard refuses a suite that uses `pkill`.
+`tests/fm-go-pilot.test.sh` checks that each of the six shell entry points hands off to Go and passes the caller's stdin through.
+
+Known differences from the shell path, all on stderr with matching exit status and files:
+
+- The installers' missing-destination usage line omits bash's script path and line number.
+- When the destination binary path is a directory, the installers name the failed launch as `permission denied` where bash says `is a directory`.
+- A missing or unreadable `AGENTS.md` makes `agy-rules` report a different `awk` source line number.
+- `decision-hold` words an unreadable decision file and a missing temporary directory with Go's operating system error text instead of `cat`'s and `mktemp`'s.
+
 ## Upstream sync check
 
 The 2026-12-04 merge of upstream/main changed no shell script that has a Go port: of the ported and Go-routed scripts, only the comment in `bin/fm-env-lib.sh` differs from upstream, and `go/internal/envx` has no key list to update. The pane-park Go code calls `bin/fm-park.sh` only through `lease`, `triggers` and `resume`, whose contracts are unchanged. Scripts added by upstream appear below as shell.
@@ -208,7 +259,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-agy-account-quota.sh | 68 | executed | helper | shell |
 | bin/fm-agy-process-lib.sh | 32 | sourced | library | shell |
 | bin/fm-agy-rewake.sh | 393 | executed | helper | shell |
-| bin/fm-agy-rules.sh | 73 | executed | helper | shell |
+| bin/fm-agy-rules.sh | 73 | executed | helper | ported (full parity) |
 | bin/fm-agy-trust.sh | 259 | executed | helper | ported (full parity) |
 | bin/fm-approval-failover.sh | 95 | executed | helper | shell |
 | bin/fm-arm-pretool-check.sh | 219 | executed | helper | shell |
@@ -254,7 +305,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-crew-state.sh | 1715 | executed | later-ops | shell |
 | bin/fm-cursor-lib.sh | 293 | sourced | library | shell |
 | bin/fm-decision-api.sh | 216 | executed | helper | shell |
-| bin/fm-decision-hold.sh | 232 | executed | helper | shell |
+| bin/fm-decision-hold.sh | 232 | executed | helper | ported (full parity) |
 | bin/fm-devin-config.sh | 77 | executed | helper | ported (full parity) |
 | bin/fm-discord-front-desk-gate.sh | 38 | executed | helper | ported (full parity) |
 | bin/fm-discord-poll.sh | 38 | executed | helper | shell |
@@ -304,10 +355,10 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-image-gen.sh | 5 | executed | helper | direct-go (pre-existing) |
 | bin/fm-inactive-reconcile.sh | 871 | executed | helper | shell |
 | bin/fm-inbox.sh | 1197 | executed | later-ops | shell |
-| bin/fm-install-actionlint.sh | 96 | executed | helper | shell |
-| bin/fm-install-hc.sh | 90 | executed | helper | shell |
-| bin/fm-install-herdr.sh | 98 | executed | helper | shell |
-| bin/fm-install-shellcheck.sh | 95 | executed | helper | shell |
+| bin/fm-install-actionlint.sh | 96 | executed | helper | ported (full parity) |
+| bin/fm-install-hc.sh | 90 | executed | helper | ported (full parity) |
+| bin/fm-install-herdr.sh | 98 | executed | helper | ported (full parity) |
+| bin/fm-install-shellcheck.sh | 95 | executed | helper | ported (full parity) |
 | bin/fm-install-treehouse.sh | 95 | executed | helper | shell |
 | bin/fm-jev-mem-guard.sh | 7 | executed | helper | shell |
 | bin/fm-jev-monitor-lib.sh | 565 | sourced | library | shell |

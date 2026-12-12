@@ -62,7 +62,7 @@ case "$out" in
 esac
 
 # direct shell entry point handoff via config/go-pilot
-for tool in forge-detect env-cause storage-policy test-tap-verify lint-workflows branch-prompt ci-budget-warn ensure-agents-md housekeeping devin-config; do
+for tool in forge-detect env-cause storage-policy test-tap-verify lint-workflows branch-prompt ci-budget-warn ensure-agents-md housekeeping devin-config agy-rules decision-hold install-actionlint install-shellcheck install-hc install-herdr; do
   cp "$ROOT/bin/fm-$tool.sh" "$CODE/bin/fm-$tool.sh"
   cat > "$CODE/bin/go-pilot/$tool" <<SH
 #!/bin/sh
@@ -80,7 +80,7 @@ done
 pass "direct shell entry points hand off to go-pilot when enabled"
 
 # the handoff must leave the caller's stdin for the Go tool, not the rest of the config
-for tool in forge-detect env-cause storage-policy test-tap-verify lint-workflows branch-prompt ci-budget-warn ensure-agents-md housekeeping devin-config; do
+for tool in forge-detect env-cause storage-policy test-tap-verify lint-workflows branch-prompt ci-budget-warn ensure-agents-md housekeeping devin-config agy-rules decision-hold install-actionlint install-shellcheck install-hc install-herdr; do
   printf '#!/bin/sh\nexec cat\n' > "$CODE/bin/go-pilot/$tool"
   printf '%s\nleftover-config-line\n' "$tool" > "$TMP_HOME/config/go-pilot"
   out=$(printf 'caller-stdin\n' | FM_ROOT_OVERRIDE="$CODE" FM_CONFIG_OVERRIDE="$TMP_HOME/config" bash "$CODE/bin/fm-$tool.sh" 2>&1) || fail "$tool stdin handoff failed: $out"
