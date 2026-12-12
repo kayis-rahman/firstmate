@@ -211,7 +211,7 @@ The installers ran only against stubbed `uname`, `curl`, `sha256sum`, and `sleep
 | install-hc | 28 | 28 | 2 | 1 (shared) | full parity |
 | install-herdr | 35 | 35 | 2 | 1 (shared) | full parity |
 
-The shared installer unit test fails when a version pin or checksum changes in a shell installer or in Go but not both.
+The shared installer unit test runs each shell installer and the Go installer with stubbed `uname`, `curl`, `sha256sum`, `tar`, and `install` on every supported platform and one unsupported platform, and fails when their exit status, stderr (including the expected checksum), or download, extract, and install calls differ.
 
 Existing suites that exercise these scripts, with the same result in default shell mode and with a scratch `config/go-pilot` listing the six tools:
 
