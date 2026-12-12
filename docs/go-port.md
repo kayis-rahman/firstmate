@@ -259,7 +259,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-agy-account-quota.sh | 68 | executed | helper | shell |
 | bin/fm-agy-process-lib.sh | 32 | sourced | library | shell |
 | bin/fm-agy-rewake.sh | 393 | executed | helper | shell |
-| bin/fm-agy-rules.sh | 73 | executed | helper | ported (full parity) |
+| bin/fm-agy-rules.sh | 91 | executed | helper | ported (full parity) |
 | bin/fm-agy-trust.sh | 259 | executed | helper | ported (full parity) |
 | bin/fm-approval-failover.sh | 95 | executed | helper | shell |
 | bin/fm-arm-pretool-check.sh | 219 | executed | helper | shell |
@@ -305,7 +305,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-crew-state.sh | 1715 | executed | later-ops | shell |
 | bin/fm-cursor-lib.sh | 293 | sourced | library | shell |
 | bin/fm-decision-api.sh | 216 | executed | helper | shell |
-| bin/fm-decision-hold.sh | 232 | executed | helper | ported (full parity) |
+| bin/fm-decision-hold.sh | 250 | executed | helper | ported (full parity) |
 | bin/fm-devin-config.sh | 77 | executed | helper | ported (full parity) |
 | bin/fm-discord-front-desk-gate.sh | 38 | executed | helper | ported (full parity) |
 | bin/fm-discord-poll.sh | 38 | executed | helper | shell |
@@ -355,10 +355,10 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-image-gen.sh | 5 | executed | helper | direct-go (pre-existing) |
 | bin/fm-inactive-reconcile.sh | 871 | executed | helper | shell |
 | bin/fm-inbox.sh | 1197 | executed | later-ops | shell |
-| bin/fm-install-actionlint.sh | 96 | executed | helper | ported (full parity) |
-| bin/fm-install-hc.sh | 90 | executed | helper | ported (full parity) |
-| bin/fm-install-herdr.sh | 98 | executed | helper | ported (full parity) |
-| bin/fm-install-shellcheck.sh | 95 | executed | helper | ported (full parity) |
+| bin/fm-install-actionlint.sh | 114 | executed | helper | ported (full parity) |
+| bin/fm-install-hc.sh | 109 | executed | helper | ported (full parity) |
+| bin/fm-install-herdr.sh | 117 | executed | helper | ported (full parity) |
+| bin/fm-install-shellcheck.sh | 113 | executed | helper | ported (full parity) |
 | bin/fm-install-treehouse.sh | 95 | executed | helper | shell |
 | bin/fm-jev-mem-guard.sh | 7 | executed | helper | shell |
 | bin/fm-jev-monitor-lib.sh | 565 | sourced | library | shell |

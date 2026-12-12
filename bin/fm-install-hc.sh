@@ -3,7 +3,8 @@
 #
 # Single owner of the exact herdr-core version, official release asset URLs,
 # and SHA-256 pins used by the real-hc lab lane and by operators who want the
-# verified build. Never installs a floating latest, and never runs upstream's
+# verified build; the Go twin go/internal/toolinstall repeats them, so change
+# both together. Never installs a floating latest, and never runs upstream's
 # install.sh or `hc update` - self-update is an operator-run step (the
 # manifest pins below change only with a re-verified matrix).
 #
