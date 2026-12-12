@@ -1,0 +1,79 @@
+tampered         actionlint  exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: fm-install-actionlint.sh: checksum mismatch for actionlint_1.7.12_darwin_arm64.tar.gz (expected aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f, got 886b67480dbe73b406ad83a1dd6d9596f93089d90c220ccfc91944c95f1c68c4)
+tampered         shellcheck  exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: fm-install-shellcheck.sh: checksum mismatch for shellcheck-v0.11.0.darwin.aarch64.tar.xz (expected 56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79, got 886b67480dbe73b406ad83a1dd6d9596f93089d90c220ccfc91944c95f1c68c4)
+tampered         hc          exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: macos-aarch64.tar.gz | fm-install-hc.sh: checksum mismatch for herdr-core-macos-aarch64.tar.gz (expected ca524329d2e0630219550055dcc71f42aafd85fba356e0d543d6f51244487970, got 886b67480dbe73b406ad83a1dd6d9596f93089d90c220ccfc91944c95f1c68c4)
+tampered         herdr       exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: ad/v0.7.4/herdr-macos-aarch64 | fm-install-herdr.sh: checksum mismatch for herdr-macos-aarch64 (expected 24992e1625dbdcb18354a59e299e4b263c312400b31396cdc07cd46ed57f24a7, got 886b67480dbe73b406ad83a1dd6d9596f93089d90c220ccfc91944c95f1c68c4)
+netfail          actionlint  exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: -actionlint.sh: download attempt 3 failed; retrying | fm-install-actionlint.sh: download attempt 4 failed; retrying | fm-install-actionlint.sh: download attempt 5 failed; retrying | fm-install-actionlint.sh: download failed after 6 attempts
+netfail          shellcheck  exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: -shellcheck.sh: download attempt 3 failed; retrying | fm-install-shellcheck.sh: download attempt 4 failed; retrying | fm-install-shellcheck.sh: download attempt 5 failed; retrying | fm-install-shellcheck.sh: download failed after 6 attempts
+netfail          hc          exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: core-macos-aarch64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz | fm-install-hc.sh: download failed for https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz (bounded at 25000000 bytes)
+netfail          herdr       exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: arch64 from https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 | fm-install-herdr.sh: download failed for https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 (bounded at 25000000 bytes)
+platform         actionlint  exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: fm-install-actionlint.sh: unsupported platform SunOS-sparc; need linux or darwin on amd64/x86_64 or arm64/aarch64
+platform         shellcheck  exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: fm-install-shellcheck.sh: unsupported platform SunOS-sparc; need linux or darwin on amd64/x86_64 or arm64/aarch64
+platform         hc          exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: fm-install-hc.sh: unsupported platform SunOS-sparc; official herdr-core assets are linux/macos x86_64 and aarch64
+platform         herdr       exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME
+     sh: fm-install-herdr.sh: unsupported platform SunOS-sparc; official Herdr assets are linux/macos x86_64 and aarch64
+noarg            actionlint  exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME (stderr differs)
+     sh: /tmp/fm-b2.hiBkAx/repo/bin/fm-install-actionlint.sh: line 44: 1: usage: fm-install-actionlint.sh <destination-directory>
+     go: fm-install-actionlint.sh: 1: usage: fm-install-actionlint.sh <destination-directory>
+noarg            shellcheck  exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME (stderr differs)
+     sh: /tmp/fm-b2.hiBkAx/repo/bin/fm-install-shellcheck.sh: line 44: 1: usage: fm-install-shellcheck.sh <destination-directory>
+     go: fm-install-shellcheck.sh: 1: usage: fm-install-shellcheck.sh <destination-directory>
+noarg            hc          exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME (stderr differs)
+     sh: /tmp/fm-b2.hiBkAx/repo/bin/fm-install-hc.sh: line 50: 1: usage: fm-install-hc.sh <destination-directory>
+     go: fm-install-hc.sh: 1: usage: fm-install-hc.sh <destination-directory>
+noarg            herdr       exit sh=1 go=1 installed=False/False tmp-left=0/0 SAME (stderr differs)
+     sh: /tmp/fm-b2.hiBkAx/repo/bin/fm-install-herdr.sh: line 51: 1: usage: fm-install-herdr.sh <destination-directory>
+     go: fm-install-herdr.sh: 1: usage: fm-install-herdr.sh <destination-directory>
+signal SIGINT    actionlint  exit sh=-2 go=130 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     go: fm-install-actionlint.sh: download attempt 1 failed; retrying
+signal SIGINT    shellcheck  exit sh=-2 go=130 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     go: fm-install-shellcheck.sh: download attempt 1 failed; retrying
+signal SIGINT    hc          exit sh=-2 go=1 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: fm-install-hc.sh: downloading herdr-core-macos-aarch64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz
+     go: core-macos-aarch64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz | fm-install-hc.sh: download failed for https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz (bounded at 25000000 bytes)
+signal SIGINT    herdr       exit sh=-2 go=130 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: fm-install-herdr.sh: downloading herdr-macos-aarch64 from https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64
+     go: arch64 from https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 | fm-install-herdr.sh: download failed for https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 (bounded at 25000000 bytes)
+signal SIGTERM   actionlint  exit sh=-15 go=143 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: /tmp/fm-b2.hiBkAx/repo/bin/fm-install-actionlint.sh: line 97: 38356 Terminated: 15          curl -fsSL "$URL" -o "$TMP/$ARCHIVE"
+     go: 
+signal SIGTERM   shellcheck  exit sh=-15 go=143 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: /tmp/fm-b2.hiBkAx/repo/bin/fm-install-shellcheck.sh: line 96: 38707 Terminated: 15          curl -fsSL "$URL" -o "$TMP/$ARCHIVE"
+     go: fm-install-shellcheck.sh: download attempt 1 failed; retrying
+signal SIGTERM   hc          exit sh=-15 go=143 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: 64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz | /tmp/fm-b2.hiBkAx/repo/bin/fm-install-hc.sh: line 84: 39283 Terminated: 15          curl -fsSL --max-filesize "$FM_HC_MAX_BYTES" "$URL" -o "$TMP/$ASSET"
+     go: fm-install-hc.sh: downloading herdr-core-macos-aarch64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz
+signal SIGTERM   herdr       exit sh=-15 go=1 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: tps://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 | /tmp/fm-b2.hiBkAx/repo/bin/fm-install-herdr.sh: line 84: 40105 Terminated: 15          curl -fsSL --max-filesize "$FM_HERDR_CI_MAX_BYTES" "$URL" -o "$TMP/$ASSET"
+     go: arch64 from https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 | fm-install-herdr.sh: download failed for https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 (bounded at 25000000 bytes)
+signal SIGHUP    actionlint  exit sh=-1 go=129 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: /tmp/fm-b2.hiBkAx/repo/bin/fm-install-actionlint.sh: line 97: 40602 Hangup: 1               curl -fsSL "$URL" -o "$TMP/$ARCHIVE"
+     go: fm-install-actionlint.sh: download attempt 1 failed; retrying
+signal SIGHUP    shellcheck  exit sh=-1 go=129 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: /tmp/fm-b2.hiBkAx/repo/bin/fm-install-shellcheck.sh: line 96: 41803 Hangup: 1               curl -fsSL "$URL" -o "$TMP/$ARCHIVE"
+     go: fm-install-shellcheck.sh: download attempt 1 failed; retrying
+signal SIGHUP    hc          exit sh=-1 go=129 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: 64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz | /tmp/fm-b2.hiBkAx/repo/bin/fm-install-hc.sh: line 84: 42695 Hangup: 1               curl -fsSL --max-filesize "$FM_HC_MAX_BYTES" "$URL" -o "$TMP/$ASSET"
+     go: fm-install-hc.sh: downloading herdr-core-macos-aarch64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz
+signal SIGHUP    herdr       exit sh=-1 go=1 installed=False/False tmp-left=0/0 DIFF (stderr differs)
+     sh: tps://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 | /tmp/fm-b2.hiBkAx/repo/bin/fm-install-herdr.sh: line 84: 43329 Hangup: 1               curl -fsSL --max-filesize "$FM_HERDR_CI_MAX_BYTES" "$URL" -o "$TMP/$ASSET"
+     go: arch64 from https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 | fm-install-herdr.sh: download failed for https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64 (bounded at 25000000 bytes)
+mismatches: 12 stderr-only: 16
+SIGINT to process group x15 actionlint  sh: shell-visible exit statuses {130: 15}, runs leaving temp files 0, runs installing 0
+SIGINT to process group x15 actionlint  go: shell-visible exit statuses {130: 15}, runs leaving temp files 0, runs installing 0
+SIGINT to process group x15 shellcheck  sh: shell-visible exit statuses {130: 15}, runs leaving temp files 0, runs installing 0
+SIGINT to process group x15 shellcheck  go: shell-visible exit statuses {130: 15}, runs leaving temp files 0, runs installing 0
+SIGINT to process group x15 hc          sh: shell-visible exit statuses {130: 15}, runs leaving temp files 0, runs installing 0
+SIGINT to process group x15 hc          go: shell-visible exit statuses {1: 9, 130: 6}, runs leaving temp files 0, runs installing 0
+SIGINT to process group x15 herdr       sh: shell-visible exit statuses {130: 15}, runs leaving temp files 0, runs installing 0
+SIGINT to process group x15 herdr       go: shell-visible exit statuses {1: 7, 130: 8}, runs leaving temp files 0, runs installing 0

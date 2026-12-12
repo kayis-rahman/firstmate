@@ -1,0 +1,117 @@
+== sh actionlint fresh exit=0
+   out: 1.7.12
+   out: installed by downloading from release page
+   out: built with go1.26.1 compiler for darwin/arm64
+   dest: 8db11704dc296f096216db4db65d86cd7f0ebfdf4c38453a1da276b137b88388  actionlint
+   dest: -rwxr-xr-x@ actionlint
+== sh actionlint again exit=0
+   err: fm-install-actionlint.sh: actionlint 1.7.12 already at /tmp/fm-b2.hiBkAx/real/dest
+   out: 1.7.12
+   out: installed by downloading from release page
+   out: built with go1.26.1 compiler for darwin/arm64
+   dest: 8db11704dc296f096216db4db65d86cd7f0ebfdf4c38453a1da276b137b88388  actionlint
+   dest: -rwxr-xr-x@ actionlint
+   leftover in TMPDIR: []
+   handoff: shell
+== sh shellcheck fresh exit=0
+   out: ShellCheck - shell script analysis tool
+   out: version: 0.11.0
+   out: license: GNU General Public License, version 3
+   out: website: https://www.shellcheck.net
+   dest: 61c17246d69f012cd458ae82f244c46023dac75d1b69733ca1cc7d28fb270fd7  shellcheck
+   dest: -rwxr-xr-x@ shellcheck
+== sh shellcheck again exit=0
+   err: fm-install-shellcheck.sh: ShellCheck 0.11.0 already at /tmp/fm-b2.hiBkAx/real/dest
+   out: ShellCheck - shell script analysis tool
+   out: version: 0.11.0
+   out: license: GNU General Public License, version 3
+   out: website: https://www.shellcheck.net
+   dest: 61c17246d69f012cd458ae82f244c46023dac75d1b69733ca1cc7d28fb270fd7  shellcheck
+   dest: -rwxr-xr-x@ shellcheck
+   leftover in TMPDIR: []
+   handoff: shell
+== sh hc fresh exit=0
+   err: fm-install-hc.sh: downloading herdr-core-macos-aarch64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz
+   err: fm-install-hc.sh: installed herdr-core 0.1.14 (protocol generation 1) to /tmp/fm-b2.hiBkAx/real/dest/herdr-core
+   dest: 29e9184ec5094d302b130983ebc13c3210f04470233393f16e4a91ecb167a307  herdr-core
+   dest: -rwxr-xr-x@ herdr-core
+== sh hc again exit=0
+   err: fm-install-hc.sh: downloading herdr-core-macos-aarch64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz
+   err: fm-install-hc.sh: installed herdr-core 0.1.14 (protocol generation 1) to /tmp/fm-b2.hiBkAx/real/dest/herdr-core
+   dest: 29e9184ec5094d302b130983ebc13c3210f04470233393f16e4a91ecb167a307  herdr-core
+   dest: -rwxr-xr-x@ herdr-core
+   leftover in TMPDIR: []
+   handoff: shell
+== sh herdr fresh exit=0
+   err: fm-install-herdr.sh: downloading herdr-macos-aarch64 from https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64
+   err: fm-install-herdr.sh: installed herdr 0.7.4 (protocol 16) to /tmp/fm-b2.hiBkAx/real/dest/herdr
+   out: herdr 0.7.4
+   dest: 24992e1625dbdcb18354a59e299e4b263c312400b31396cdc07cd46ed57f24a7  herdr
+   dest: -rwxr-xr-x@ herdr
+== sh herdr again exit=0
+   err: fm-install-herdr.sh: downloading herdr-macos-aarch64 from https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64
+   err: fm-install-herdr.sh: installed herdr 0.7.4 (protocol 16) to /tmp/fm-b2.hiBkAx/real/dest/herdr
+   out: herdr 0.7.4
+   dest: 24992e1625dbdcb18354a59e299e4b263c312400b31396cdc07cd46ed57f24a7  herdr
+   dest: -rwxr-xr-x@ herdr
+   leftover in TMPDIR: []
+   handoff: shell
+== go actionlint fresh exit=0
+   out: 1.7.12
+   out: installed by downloading from release page
+   out: built with go1.26.1 compiler for darwin/arm64
+   dest: 8db11704dc296f096216db4db65d86cd7f0ebfdf4c38453a1da276b137b88388  actionlint
+   dest: -rwxr-xr-x@ actionlint
+== go actionlint again exit=0
+   err: fm-install-actionlint.sh: actionlint 1.7.12 already at /tmp/fm-b2.hiBkAx/real/dest
+   out: 1.7.12
+   out: installed by downloading from release page
+   out: built with go1.26.1 compiler for darwin/arm64
+   dest: 8db11704dc296f096216db4db65d86cd7f0ebfdf4c38453a1da276b137b88388  actionlint
+   dest: -rwxr-xr-x@ actionlint
+   leftover in TMPDIR: []
+   handoff: + exec /tmp/fm-b2.hiBkAx/repo/bin/go-pilot/install-actionlint /tmp/fm-b2.hiBkAx/real/dest
+== go shellcheck fresh exit=0
+   out: ShellCheck - shell script analysis tool
+   out: version: 0.11.0
+   out: license: GNU General Public License, version 3
+   out: website: https://www.shellcheck.net
+   dest: 61c17246d69f012cd458ae82f244c46023dac75d1b69733ca1cc7d28fb270fd7  shellcheck
+   dest: -rwxr-xr-x@ shellcheck
+== go shellcheck again exit=0
+   err: fm-install-shellcheck.sh: ShellCheck 0.11.0 already at /tmp/fm-b2.hiBkAx/real/dest
+   out: ShellCheck - shell script analysis tool
+   out: version: 0.11.0
+   out: license: GNU General Public License, version 3
+   out: website: https://www.shellcheck.net
+   dest: 61c17246d69f012cd458ae82f244c46023dac75d1b69733ca1cc7d28fb270fd7  shellcheck
+   dest: -rwxr-xr-x@ shellcheck
+   leftover in TMPDIR: []
+   handoff: + exec /tmp/fm-b2.hiBkAx/repo/bin/go-pilot/install-shellcheck /tmp/fm-b2.hiBkAx/real/dest
+== go hc fresh exit=0
+   err: fm-install-hc.sh: downloading herdr-core-macos-aarch64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz
+   err: fm-install-hc.sh: installed herdr-core 0.1.14 (protocol generation 1) to /tmp/fm-b2.hiBkAx/real/dest/herdr-core
+   dest: 29e9184ec5094d302b130983ebc13c3210f04470233393f16e4a91ecb167a307  herdr-core
+   dest: -rwxr-xr-x@ herdr-core
+== go hc again exit=0
+   err: fm-install-hc.sh: downloading herdr-core-macos-aarch64.tar.gz from https://releases.herdr.dev/core/0.1.14/herdr-core-macos-aarch64.tar.gz
+   err: fm-install-hc.sh: installed herdr-core 0.1.14 (protocol generation 1) to /tmp/fm-b2.hiBkAx/real/dest/herdr-core
+   dest: 29e9184ec5094d302b130983ebc13c3210f04470233393f16e4a91ecb167a307  herdr-core
+   dest: -rwxr-xr-x@ herdr-core
+   leftover in TMPDIR: []
+   handoff: + exec /tmp/fm-b2.hiBkAx/repo/bin/go-pilot/install-hc /tmp/fm-b2.hiBkAx/real/dest
+== go herdr fresh exit=0
+   err: fm-install-herdr.sh: downloading herdr-macos-aarch64 from https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64
+   err: fm-install-herdr.sh: installed herdr 0.7.4 (protocol 16) to /tmp/fm-b2.hiBkAx/real/dest/herdr
+   out: herdr 0.7.4
+   dest: 24992e1625dbdcb18354a59e299e4b263c312400b31396cdc07cd46ed57f24a7  herdr
+   dest: -rwxr-xr-x@ herdr
+== go herdr again exit=0
+   err: fm-install-herdr.sh: downloading herdr-macos-aarch64 from https://github.com/herdrdev/herdr/releases/download/v0.7.4/herdr-macos-aarch64
+   err: fm-install-herdr.sh: installed herdr 0.7.4 (protocol 16) to /tmp/fm-b2.hiBkAx/real/dest/herdr
+   out: herdr 0.7.4
+   dest: 24992e1625dbdcb18354a59e299e4b263c312400b31396cdc07cd46ed57f24a7  herdr
+   dest: -rwxr-xr-x@ herdr
+   leftover in TMPDIR: []
+   handoff: + exec /tmp/fm-b2.hiBkAx/repo/bin/go-pilot/install-herdr /tmp/fm-b2.hiBkAx/real/dest
+compared

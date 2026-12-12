@@ -1,0 +1,67 @@
+no args                          sh=2 go=2 SAME |   unbind | binding <source>              -> unchanged
+help                             sh=0 go=0 SAME |   unbind | binding <source>              -> unchanged
+bogus                            sh=2 go=2 SAME |   unbind | binding <source>              -> unchanged
+id                               sh=0 go=0 SAME | sample-origin-decision-k1
+id arity                         sh=2 go=2 SAME |   unbind | binding <source>              -> unchanged
+bad slug                         sh=1 go=1 SAME | fm-decision-hold: origin-id must be a non-empty privacy-safe slug: a b
+slash slug                       sh=1 go=1 SAME | fm-decision-hold: decision-key must be a non-empty privacy-safe slug: ../x
+empty slug                       sh=1 go=1 SAME | fm-decision-hold: origin-id must be a non-empty privacy-safe slug:
+unicode slug                     sh=1 go=1 SAME | fm-decision-hold: origin-id must be a non-empty privacy-safe slug: é
+hold k1                          sh=0 go=0 SAME | sample-origin-decision-k1
+hold k2                          sh=0 go=0 SAME | sample-origin-decision-k2
+hold k3                          sh=0 go=0 SAME | sample-origin-decision-k3
+hold arity                       sh=2 go=2 SAME |   unbind | binding <source>              -> unchanged
+complete --none mixed            sh=1 go=1 SAME | fm-decision-hold: --none cannot be combined with decision keys
+complete arity                   sh=2 go=2 SAME |   unbind | binding <source>              -> unchanged
+complete                         sh=0 go=0 SAME | complete: sample-origin captain-call inventory reviewed (sample-origin-decision-k1,sample-origin-decision-k2,s
+verify                           sh=0 go=0 SAME | verified: sample-origin captain-call inventory
+resolve arity                    sh=2 go=2 SAME |   unbind | binding <source>              -> unchanged
+resolve no file flag             sh=1 go=1 SAME | fm-decision-hold: --decision-file is required
+resolve missing file             sh=1 go=1 SAME | fm-decision-hold: decision file does not exist: /tmp/fm-b2.hiBkAx/dhome/nope
+resolve file is dir              sh=1 go=1 SAME | fm-decision-hold: decision file does not exist: /tmp/fm-b2.hiBkAx/dhome/files
+resolve empty file               sh=1 go=1 SAME | fm-decision-hold: decision file must not be empty
+resolve no routes                sh=1 go=1 SAME | fm-decision-hold: at least one --routed-to task is required; use answer when the captain's answer routes no wo
+resolve dangling --routed-to     sh=1 go=1 SAME | fm-decision-hold: routed-task must be a non-empty privacy-safe slug:
+resolve dangling --decision-file sh=1 go=1 SAME | 
+resolve unknown flag             sh=2 go=2 SAME |   unbind | binding <source>              -> unchanged
+resolve unknown hold             sh=1 go=1 SAME | fm-decision-hold: captain decision sample-origin-decision-zz does not exist in the active home
+resolve unknown dep              sh=1 go=1 SAME | fm-decision-hold: routed task ghost does not exist in the active home
+resolve unblocked dep            sh=1 go=1 SAME | fm-decision-hold: routed task dep-free is not durably blocked by sample-origin-decision-k1
+resolve good (dup+unsorted)      sh=0 go=0 SAME | resolved: sample-origin-decision-k1 -> dep-a dep-b
+resolve replay                   sh=0 go=0 SAME | resolved: sample-origin-decision-k1 -> dep-a dep-b
+resolve replay, other text       sh=1 go=1 SAME | fm-captain-hold: captain-held task sample-origin-decision-k1 records a different captain decision
+answer k2                        sh=0 go=0 SAME | answered: sample-origin-decision-k2
+answer bad flag                  sh=2 go=2 SAME |   unbind | binding <source>              -> unchanged
+answer no file                   sh=1 go=1 SAME | fm-captain-hold: --decision-file is required
+decline k3                       sh=0 go=0 SAME | answered: sample-origin-decision-k3
+repair k3                        sh=0 go=0 SAME | answered: sample-origin-decision-k3
+verify after                     sh=0 go=0 SAME | verified: sample-origin captain-call inventory
+complete --none                  sh=0 go=0 SAME | complete: sample-origin captain-call inventory reviewed (sample-origin-decision-k1,sample-origin-decision-k2,s
+hold legacy                      sh=0 go=0 SAME | sample-origin-decision-old
+legacy different text            sh=1 go=1 SAME | fm-decision-hold: captain decision sample-origin-decision-old records a different captain decision
+legacy different routes          sh=1 go=1 SAME | fm-decision-hold: captain decision sample-origin-decision-old records different routed work
+legacy replay                    sh=0 go=0 SAME | resolved: sample-origin-decision-old -> dep-old
+bind                             sh=0 go=0 SAME | bound: src-1 -> sample-origin
+binding                          sh=0 go=0 SAME | sample-origin
+answers via stdin                sh=1 go=1 SAME | answers: closed=0 skipped=1
+unbind                           sh=0 go=0 SAME | unbound: src-1
+binding after                    sh=1 go=1 SAME | 
+final backlog listing identical: True 
+leftover temp files sh: [] go: []
+count: 9
+tasks[9]{id,state,kind,repo,title,blocked_by}:
+  sample-origin,queued,scout,sample,origin scout,none
+  dep-a,queued,ship,sample,Apply A,none
+  dep-b,queued,ship,sample,Apply B,none
+  dep-free,queued,ship,sample,Unblocked,none
+  dep-old,queued,ship,sample,Old work,none
+  sample-origin-decision-old,done,captain,sample,Old,none
+  sample-origin-decision-k3,done,captain,sample,Choice k3,none
+  sample-origin-decision-k2,done,captain,sample,Choice k2,none
+  sample-origin-decision-k1,done,captain,sample,Choice k1,none
+help[2]:
+  - Run `tasks-axi show <id>` for full notes on a task
+  - Run `tasks-axi ready` to see unblocked queued work
+
+go handoff: ['+ exec /tmp/fm-b2.hiBkAx/repo/bin/go-pilot/decision-hold id a b']
+mismatches: 0 stderr-only differences: 0

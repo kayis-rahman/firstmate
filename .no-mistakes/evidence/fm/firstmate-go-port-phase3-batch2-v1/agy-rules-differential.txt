@@ -1,0 +1,25 @@
+real AGENTS.md           exit sh=[1, 0, 0, 0, 1] go=[1, 0, 0, 0, 1] exit/stdout/files=SAME stderr=same parts=['agents-md-part-2', 'agents-md-part-3']
+three parts, links       exit sh=[1, 0, 0, 0, 1] go=[1, 0, 0, 0, 1] exit/stdout/files=SAME stderr=same parts=['agents-md-part-2', 'agents-md-part-3', 'agents-md-part-4', 'agents-md-part-5']
+small                    exit sh=[1, 0, 0, 0, 0] go=[1, 0, 0, 0, 0] exit/stdout/files=SAME stderr=same parts=[]
+empty                    exit sh=[1, 0, 0, 0, 0] go=[1, 0, 0, 0, 0] exit/stdout/files=SAME stderr=same parts=[]
+exactly 24000            exit sh=[1, 0, 0, 0, 0] go=[1, 0, 0, 0, 0] exit/stdout/files=SAME stderr=same parts=[]
+24001                    exit sh=[1, 0, 0, 0, 1] go=[1, 0, 0, 0, 1] exit/stdout/files=SAME stderr=same parts=['agents-md-part-2']
+no trailing newline      exit sh=[1, 0, 0, 0, 1] go=[1, 0, 0, 0, 1] exit/stdout/files=SAME stderr=same parts=['agents-md-part-2', 'agents-md-part-3', 'agents-md-part-4', 'agents-md-part-5']
+CRLF                     exit sh=[1, 0, 0, 0, 1] go=[1, 0, 0, 0, 1] exit/stdout/files=SAME stderr=same parts=['agents-md-part-2', 'agents-md-part-3', 'agents-md-part-4', 'agents-md-part-5']
+multibyte                exit sh=[1, 0, 0, 0, 1] go=[1, 0, 0, 0, 1] exit/stdout/files=SAME stderr=same parts=['agents-md-part-2', 'agents-md-part-3', 'agents-md-part-4']
+NUL bytes                exit sh=[1, 0, 0, 0, 1] go=[1, 0, 0, 0, 1] exit/stdout/files=SAME stderr=same parts=['agents-md-part-2']
+line too long            exit sh=[1, 1, 1, 1, 1] go=[1, 1, 1, 1, 1] exit/stdout/files=SAME stderr=same parts=['agents-md-part-9']
+first line too long      exit sh=[1, 1, 1, 1, 1] go=[1, 1, 1, 1, 1] exit/stdout/files=SAME stderr=same parts=['agents-md-part-9']
+missing                  exit sh=[2, 2, 2, 2, 2] go=[2, 2, 2, 2, 2] exit/stdout/files=SAME stderr=differs parts=['agents-md-part-9']
+    sh: b"awk: can't open file /tmp/fm-b2.hiBkAx/agy sandbox/AGENTS.md\n source line number 2\n"
+    go: b"awk: can't open file /tmp/fm-b2.hiBkAx/agy sandbox/AGENTS.md\n source line number 1\n"
+go mode handoff: + exec /tmp/fm-b2.hiBkAx/repo/bin/go-pilot/agy-rules --check
+shell mode reaches go binary: False; committed plugins --check exit sh=0 go=0
+config '# agy-rules\n'        -> shell (exit 0)
+config '#agy-rules\n'         -> shell (exit 0)
+config 'agy-rules-x\n'        -> shell (exit 0)
+config ' agy-rules\n'         -> shell (exit 0)
+config 'decision-hold\n'      -> shell (exit 0)
+config 'agy-rules'            -> go (exit 0)
+config 'x\n\nagy-rules\n'     -> go (exit 0)
+mismatches: 0
