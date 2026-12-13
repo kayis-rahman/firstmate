@@ -96,13 +96,16 @@ func main() {
 		log.Fatal(err)
 	}
 	r := &discordrelay.Relay{
-		Chat: &discordrelay.HTTPChat{Channel: cfg.ChannelID, Token: token},
+		Chat: &discordrelay.HTTPChat{Channel: cfg.ChannelID, Token: token, Owner: cfg.OwnerID},
 		Box:  discordrelay.ExecInbox{Cmd: inbox, Home: home},
 		St:   st,
 		Now:  time.Now,
 		Logf: log.Printf,
 
-		DigestEvery: time.Duration(cfg.DigestMinutes) * time.Minute,
+		DigestEvery:  time.Duration(cfg.DigestMinutes) * time.Minute,
+		RemindEvery:  time.Duration(cfg.ReminderMinutes) * time.Minute,
+		MaxReminders: maxReminders(cfg),
+		MentionOwner: cfg.AwayAlerts,
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
@@ -126,4 +129,13 @@ func main() {
 			return
 		}
 	}
+}
+
+// maxReminders is the configured cap, or three when the relay is set up for
+// away alerts and gave none; other setups keep their single reminder.
+func maxReminders(cfg discordrelay.Config) int {
+	if cfg.MaxReminders == 0 && cfg.AwayAlerts {
+		return 3
+	}
+	return cfg.MaxReminders
 }

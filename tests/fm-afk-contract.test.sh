@@ -112,6 +112,30 @@ test_words_preserve_final_newline_shape() {
   pass "words preserve their final newline shape in storage and read-back"
 }
 
+# With the Discord relay's away alerts on, the record and announcement say so
+# instead of "no phone channel"; enabled alone, or away_alerts alone, does not.
+test_entry_announces_discord_reach_only_when_away_alerts_are_on() {
+  local home out
+  home=$(make_home discord-reach)
+  mkdir -p "$home/config"
+  printf '{"enabled": true, "away_alerts": false}\n' > "$home/config/discord-relay.json"
+  out=$(contract "$home" enter --words 'x' 2>&1) || fail "enter failed: $out"
+  assert_contains "$out" 'hold-for-return only. No phone channel is configured' 'away_alerts off keeps no phone channel'
+  contract "$home" archive >/dev/null 2>&1 || fail "archive failed"
+  printf '{"enabled": false, "away_alerts": true}\n' > "$home/config/discord-relay.json"
+  out=$(contract "$home" enter --words 'x' 2>&1) || fail "enter failed: $out"
+  assert_contains "$out" 'No phone channel is configured' 'a disabled relay is no reach'
+  contract "$home" archive >/dev/null 2>&1 || fail "archive failed"
+  printf '{"enabled": true, "away_alerts": true}\n' > "$home/config/discord-relay.json"
+  out=$(contract "$home" enter --words 'x' 2>&1) || fail "enter failed: $out"
+  assert_contains "$out" 'hold-for-return, with Discord alerts. Discord reach is on:' 'announcement says Discord reach is on'
+  assert_contains "$out" 'reach: hold-for-return, with Discord alerts. Discord reach is on:' 'read-back says Discord reach is on'
+  assert_not_contains "$out" 'No phone channel' 'no phone-channel claim with Discord on'
+  grep -q '^reach_channels: discord$' "$home/state/.afk-contract" || fail "record does not name the discord channel"
+  contract "$home" validate >/dev/null 2>&1 || fail "a discord-reach record must validate"
+  pass "entry announces Discord reach only when away alerts are on"
+}
+
 # /afk is itself the go: one `enter` call writes the record, with no proposal
 # staged and no later confirmation, then announces and reads it back.
 test_enter_writes_a_v2_record_in_one_step_and_announces_hold_for_return() {
@@ -684,4 +708,5 @@ test_version_1_record_still_validates_reads_and_archives
 test_version_1_record_is_replaced_by_a_version_2_record
 test_record_changes_refuse_while_a_reader_holds_the_lock
 test_quiet_record_reads_as_a_present_captain_holding_nothing
+test_entry_announces_discord_reach_only_when_away_alerts_are_on
 test_away_entry_over_quiet_mode_becomes_away_and_quiet_never_masks_away

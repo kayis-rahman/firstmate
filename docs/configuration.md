@@ -641,7 +641,10 @@ Bootstrap reports a code-root `data/backlog.md` or `data/done-archive.md` that i
   "owner_id": "<captain's Discord user snowflake>",
   "state_dir": "/absolute/path/for/relay/state",
   "status_events": false,
-  "digest_minutes": 10
+  "digest_minutes": 10,
+  "away_alerts": false,
+  "reminder_minutes": 1,
+  "max_reminders": 3
 }
 ```
 
@@ -652,6 +655,9 @@ The relay polls every five seconds.
 - `channel_id` and `owner_id`: required Discord snowflakes for the private channel and its captain.
 - `state_dir`: required absolute path to the relay state and event spool. Keep shadow and live directories separate.
 - `status_events`: optional, defaults to false; feeds the relay from the home's [status records](discord-relay.md#firstmate-status-events). The pump reads it on every pass, so no restart is needed for it.
+- `away_alerts`: optional, defaults to false; while the home records the away posture (`state/.afk-contract`, not a quiet record), feeds the relay the urgent status events and resolutions (no routine digest), and mentions the owner in alerts and reminders so a phone is notified. The away entry announcement says Discord reach is on when this and `enabled` are true. The pump reads it on every pass.
+- `reminder_minutes`: optional, 1 to 1440, defaults to 1 (also when 0); the wait before each reminder of an unanswered alert. A running relay reads it at its next restart.
+- `max_reminders`: optional, 1 to 20; reminders per alert. Defaults to 3 with `away_alerts` and 1 without (also when 0). A running relay reads it at its next restart.
 - `digest_minutes`: optional, 1 to 1440, defaults to 10 (also when 0); how long routine events collect before one quiet message. A running relay reads it at its next restart.
 
 `FM_HOME` must name an existing operational home for both configuration and inbox data; when unset, the code root is used.

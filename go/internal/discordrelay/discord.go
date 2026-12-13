@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -33,6 +34,7 @@ type Chat interface {
 // HTTPChat talks to the Discord REST API for one channel.
 type HTTPChat struct {
 	Channel, Token string
+	Owner          string // when set, a post that mentions this user id may notify them
 	base           string
 }
 
@@ -121,7 +123,11 @@ func (h *HTTPChat) Fetch(after string, limit int) ([]Message, error) {
 // Post sends a message, optionally as a native threaded reply, optionally
 // without a push notification.
 func (h *HTTPChat) Post(content, replyTo string, silent bool, nonce string) (string, error) {
-	body := map[string]any{"content": clip(Redact(content), messageLimit), "allowed_mentions": map[string]any{"parse": []string{}}}
+	allowed := map[string]any{"parse": []string{}}
+	if h.Owner != "" && strings.HasPrefix(content, "<@"+h.Owner+"> ") {
+		allowed["users"] = []string{h.Owner}
+	}
+	body := map[string]any{"content": clip(Redact(content), messageLimit), "allowed_mentions": allowed}
 	if replyTo != "" {
 		body["message_reference"] = map[string]any{"message_id": replyTo, "fail_if_not_exists": true}
 	}
