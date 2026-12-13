@@ -23,6 +23,7 @@ fm_backend_target_of_meta() { fm_meta_get "$1" window; }
 fm_backend_target_exists() { case "$2" in alive-*) return 0;; *) return 1;; esac; }
 SH
 printf '#!/bin/sh\necho "state: unknown · source: none"\n' > "$STUB/bin/fm-crew-state.sh"
+# shellcheck disable=SC2016
 printf '#!/bin/sh\necho "$@" >> "$FM_HOME/control.log"\n' > "$STUB/bin/fm-control.sh"
 chmod +x "$STUB"/bin/*.sh
 printf 'window=dead-a\n' > "$HOME_DIR/state/a.meta"
