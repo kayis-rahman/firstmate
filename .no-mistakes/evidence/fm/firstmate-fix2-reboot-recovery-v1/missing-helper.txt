@@ -1,0 +1,7 @@
+$ relaunch with missing helper
+fm-reboot-recovery: helper binary unavailable (build with go or set FM_REBOOT_RECOVERY_BIN); nothing relaunched
+exit=1
+$ detect with missing helper
+exit=0
+$ list with missing helper
+exit=0
