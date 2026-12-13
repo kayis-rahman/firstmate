@@ -3944,7 +3944,7 @@ It drives the app-server protocol the TUI uses, with a loopback model that runs 
 
 ## Claude Stop payload for the claim guard
 
-On 2026-12-13, Claude Code 2.1.346 (Claude Code) passed `last_assistant_message` to a project Stop hook, and a `{"decision":"block"}` answer from `bin/fm-claim-guard.sh stop-hook` reached the session as `Stop hook feedback:`, after which it ran the proof read the reason named.
+On 2026-12-13, Claude Code 2.1.346 passed `last_assistant_message` to a project Stop hook, and a `{"decision":"block"}` answer from `bin/fm-claim-guard.sh stop-hook` reached the session as `Stop hook feedback:`, after which it ran the proof read the reason named.
 The message had already been emitted when the hook ran, so the guard corrects a claim rather than hiding it.
 Refresh with `FM_CLAIM_GUARD_LIVE=1 tests/fm-claim-guard-live-e2e.test.sh`.
 

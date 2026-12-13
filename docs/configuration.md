@@ -4380,7 +4380,7 @@ Each `sweep` and `report` first reads the free space on `/` and prints a `pressu
 Under the alarm (`low`) the build-cache steps (DerivedData and the Android leftovers) first queue for a heavy-job slot with `bin/fm-heavy-slot.sh acquire` for up to `heavy-slot-wait-minutes` (default 10, `0` never queues), hold it only for those steps, and skip them with a reason line when the slot stays busy; a dry run only says it would queue.
 Under the spawn floor (`deep`) the same steps also use tighter limits: DerivedData folders count as in use for 30 minutes instead of `scratch-idle-minutes`, and Gradle caches go after 7 days instead of 30.
 The `check: disk low` notification still fires once per crossing; the deeper cleanup runs on every sweep while the space stays low, and nothing but an explicit `sweep --yes` acts.
-The pool itself (total capacity, per-kind limits, long-hold warnings) is owned by [Heavy-job pool](#heavy-job-pool-configheavy-slot).
+The pool itself (total capacity, per-kind limits, disk floor, long-hold warnings) is owned by [Heavy-job pool](#heavy-job-pool-configheavy-slot).
 
 A `report` or `sweep` run that finds a mount under its threshold also queues one `check: disk low` wake, sharing the watcher's once-until-clear marker, so the supervisor learns of it even when the watcher is not running; it never stops a worker.
 The report lists every treehouse pool under the root, including secondmates' own roots, with owner and size; pools another home owns are report-only and never swept.
