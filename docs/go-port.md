@@ -502,6 +502,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-test-linux.sh | 121 | executed | helper | shell |
 | bin/fm-test-run.sh | 2709 | executed | helper | shell |
 | bin/fm-test-tap-verify.sh | 133 | executed | helper | ported (full parity) |
+| bin/fm-tcc-prompt.sh | 15 | executed | helper | go-native (exec wrapper) |
 | bin/fm-timeout-lib.sh | 411 | sourced | library | shell |
 | bin/fm-timing-lib.sh | 175 | sourced | library | shell |
 | bin/fm-tmux-lib.sh | 398 | sourced | library | shell |
