@@ -32,6 +32,7 @@ case "$2" in
 esac
 SH
 printf '#!/usr/bin/env bash\necho "claude weekly 61%% left"\n' >"$TMP/fake/quota-axi"
+# shellcheck disable=SC2016 # $1 belongs to the fake script
 printf '#!/usr/bin/env bash\necho "state: working · detail for $1"\n' >"$CODE/bin/fm-crew-state.sh"
 chmod +x "$TMP/fake/gh-axi" "$TMP/fake/quota-axi" "$CODE/bin/fm-crew-state.sh"
 export FAKE="$TMP/fake" PATH="$TMP/fake:$PATH"
@@ -84,6 +85,33 @@ blocked "Merge $URL?" "not reviewed"
 "$GUARD" proof "$URL" >/dev/null
 allowed "Merge $URL?"
 pass "a merge offer needs reviewed screenshots naming the head"
+
+printf 'Screenshots: 1111111\n![a](https://example.test/b.png)\n' >"$FAKE/body"
+"$GUARD" proof "$URL" >/dev/null
+OTHER=https://github.com/acme/app/pull/8
+echo merged >"$FAKE/state"
+"$GUARD" proof "$OTHER" >/dev/null
+echo open >"$FAKE/state"
+allowed "$URL is not ready to merge."
+allowed "Nothing is being offered for merge: $URL"
+allowed "Status: $URL
+The other fix is ready to merge into local main."
+allowed "Still open: $URL. I will merge the helper into local main next."
+allowed "Still open: $URL
+Ready to merge was $OTHER, now merged."
+allowed "Still open: $URL. Ready for the merge record on PR #8."
+blocked "$URL has no conflicts and is ready to merge." "changed since"
+blocked "Shall I merge #7?
+$URL" "changed since"
+blocked "PR: $URL. Checks passed. Shall I merge?" "changed since"
+blocked "PR: $URL. Want me to merge it now?" "changed since"
+blocked "PR: $URL. Ready for your review." "changed since"
+blocked "PR: $URL
+
+Shall I merge it?" "changed since"
+pass "only a merge offer for that PR is blocked"
+printf 'Screenshots: 1111111\n![a](https://example.test/a.png)\n' >"$FAKE/body"
+"$GUARD" proof "$URL" >/dev/null
 
 printf 'Screenshots: 1111111\n![a](https://example.test/b.png)\n' >"$FAKE/body"
 "$GUARD" proof "$URL" >/dev/null

@@ -60,6 +60,13 @@ var (
 	imageRe  = regexp.MustCompile(`!\[[^\]]*\]\(\s*<?([^)\s>]+)|<img[^>]*\ssrc=["']([^"']+)`)
 	offerRe  = regexp.MustCompile(`(?i)\bmerge\b|\bready (for|to)\b`)
 	claimRe  = regexp.MustCompile(`(?i)\bmerge\b|\bready (for|to)\b|\b(green|passing|passed|mergeable)\b`)
+
+	sentenceRe = regexp.MustCompile(`\n|[.!?]+(\s|$)`)
+	clauseRe   = regexp.MustCompile(`(?i)[,;()]|:\s| [-–—] | (and|but|so) `)
+	negationRe = regexp.MustCompile(`(?i)\b(not|no|nothing|never|cannot|without)\b|n['’]t\b`)
+	numberRe   = regexp.MustCompile(`(?i)(?:#|\bPR )([0-9]+)`)
+	// An offer that names no pull request but can only mean one already named.
+	backRefRe = regexp.MustCompile(`(?i)\bmerge\s+(it|this|that|them|both|the (PR|pull request))\b|\bmerge(\s+(now|today))?\W*$|\bready (for|to)( your)?( (review|merge))?\W*$`)
 )
 
 func key(url string) string {
@@ -384,10 +391,61 @@ func (e Env) Reviewed(url, head, notVisual string) error {
 	return save(e.path(url, ".review.json"), v)
 }
 
+// offers reports whether a sentence offers or asks for a merge: an offer word
+// with no negation before it in the same clause.
+func offers(sentence string) bool {
+	for _, clause := range clauseRe.Split(sentence, -1) {
+		if m := offerRe.FindStringIndex(clause); m != nil && !negationRe.MatchString(clause[:m[0]]) {
+			return true
+		}
+	}
+	return false
+}
+
+// offered returns the pull requests a message offers to merge. An offer belongs
+// to those its own sentence names by URL or number. One naming none counts only
+// when it points back ("merge it?"), for those on its line, else every one.
+func offered(message string) map[string]bool {
+	all := urlRe.FindAllString(message, -1)
+	out := map[string]bool{}
+	add := func(urls []string) {
+		for _, u := range urls {
+			out[u] = true
+		}
+	}
+	for _, line := range strings.Split(message, "\n") {
+		for _, s := range sentenceRe.Split(line, -1) {
+			if !offers(s) {
+				continue
+			}
+			named := urlRe.FindAllString(s, -1)
+			numbers := numberRe.FindAllStringSubmatch(s, -1)
+			for _, n := range numbers {
+				for _, u := range all {
+					if strings.HasSuffix(u, "/pull/"+n[1]) {
+						named = append(named, u)
+					}
+				}
+			}
+			switch {
+			case len(named) > 0 || len(numbers) > 0:
+				add(named)
+			case !backRefRe.MatchString(s):
+			case urlRe.MatchString(line):
+				add(urlRe.FindAllString(line, -1))
+			default:
+				add(all)
+			}
+		}
+	}
+	return out
+}
+
 // StopReason returns why a final message may not stand, or "".
 func (e Env) StopReason(message string) string {
 	var unproved, unpictured []string
 	seen := map[string]bool{}
+	offer := offered(message)
 	for _, url := range urlRe.FindAllString(message, -1) {
 		if seen[url] {
 			continue
@@ -404,7 +462,7 @@ func (e Env) StopReason(message string) string {
 			if claimRe.MatchString(message) {
 				unproved = append(unproved, url)
 			}
-		case r.State == "OPEN" && offerRe.MatchString(message):
+		case r.State == "OPEN" && offer[url]:
 			if why := e.pictures(url, r); why != "" {
 				unpictured = append(unpictured, url+" ("+why+")")
 			}
