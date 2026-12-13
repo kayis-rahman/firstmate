@@ -10,5 +10,11 @@ BIN="${FM_REBOOT_RECOVERY_BIN:-$D/go-pilot/reboot-recovery}"
 if [ ! -x "$BIN" ] && command -v go >/dev/null 2>&1; then
   mkdir -p "$D/go-pilot" && (cd "$D/../go" && go build -o "$D/go-pilot/reboot-recovery" ./cmd/fm-reboot-recovery) >/dev/null 2>&1
 fi
-[ -x "$BIN" ] || exit 0
+if [ ! -x "$BIN" ]; then
+  if [ "${1:-}" = relaunch ]; then
+    echo "fm-reboot-recovery: helper binary unavailable (build with go or set FM_REBOOT_RECOVERY_BIN); nothing relaunched" >&2
+    exit 1
+  fi
+  exit 0
+fi
 FM_ROOT="$D/.." FM_HOME="${FM_HOME:-$D/..}" exec "$BIN" "$@"
