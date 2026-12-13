@@ -20,6 +20,7 @@ export FM_HEAVY_SLOT_DIR="$TMP/slot"
 export FM_CONFIG_OVERRIDE="$TMP/config"
 mkdir -p "$FM_CONFIG_OVERRIDE"
 unset FM_HOME FM_HEAVY_SLOT_CAPACITY
+export FM_HEAVY_SLOT_MIN_FREE_GB=0 # the host's free disk must not decide these cases
 
 "$SLOT" status >"$TMP/s0" 2>&1 || fail "status failed (build?): $(cat "$TMP/s0")"
 grep -q 'capacity=3 holders=0 waiting=0' "$TMP/s0" || fail "default capacity is not 3: $(cat "$TMP/s0")"
@@ -159,3 +160,16 @@ LAUNCH=$("$SLOT" launcher) || fail "launcher failed"
 env -u FM_HOME "$LAUNCH" run godot -- sh -c 'echo via-launcher' | grep -q via-launcher || fail "the launcher did not run the command through the pool"
 env -u FM_HOME "$LAUNCH" status | grep -q 'capacity=3 ' || fail "the launcher did not reach the pool"
 pass "the launcher gives a stable machine-wide entry to the same pool"
+
+# --- disk floor: a job that would not leave the floor free is refused ---
+export FM_HEAVY_SLOT_DIR="$TMP/disk-slot"
+unset FM_HEAVY_SLOT_MIN_FREE_GB
+printf 'min-free-gb 10\nuse bigjob 1000000\n' >"$FM_CONFIG_OVERRIDE/heavy-slot"
+"$SLOT" run bigjob -- touch "$TMP/ran" >"$TMP/disk.out" 2>&1; status=$?
+[ "$status" -eq 73 ] || fail "low disk exit=$status: $(cat "$TMP/disk.out")"
+[ ! -e "$TMP/ran" ] || fail "the refused job ran"
+grep -q '1000000 GB .* 10 GB must stay free' "$TMP/disk.out" || fail "refusal does not say why: $(cat "$TMP/disk.out")"
+"$SLOT" status | grep -q '^disk free=.*keep=10GB' || fail "status does not show free disk"
+"$SLOT" status | grep -q 'holders=0 waiting=0' || fail "the refused job stayed in the pool"
+FM_HEAVY_SLOT_MIN_FREE_GB=0 "$SLOT" run bigjob -- true || fail "a 0 floor did not turn the check off"
+pass "a heavy job that would not leave the disk floor free is refused"

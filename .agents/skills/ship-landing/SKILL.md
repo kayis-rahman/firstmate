@@ -19,6 +19,8 @@ A `forge=external` task reports `done [at=<epoch>]: review <url> uploaded for re
 A direct-PR worker pushes that commit to its PR branch, and a local-only worker commits it on its ship branch.
 A no-mistakes worker re-validates it with /no-mistakes so the pipeline stays the one publisher; it never pushes from its copy.
 In no-mistakes mode the worker starts /no-mistakes itself right after its implementation commit, so a `done [at=<epoch>]: {summary}` naming only a commit, with no PR and no run, means the pipeline was not started: `bin/fm-crew-state.sh` reports it blocked as `pipeline not started`, so steer the worker to run /no-mistakes.
+Before any message about a PR's progress or readiness, run `bin/fm-claim-guard.sh proof <PR url>` and report only what it prints.
+When it says the screenshots are not OK, look at the current head's screenshots yourself and record that with `bin/fm-claim-guard.sh reviewed`, or have the worker update them, before offering the merge.
 Tell the captain the PR's full `https://...` URL copied from the worker's ready line, the resolved checks-green crew-state line, or the task's `pr=` metadata, a concise outcome summary, and the no-mistakes risk level when applicable.
 A captain instruction to merge is explicit authority; `yolo` is the only standing routine merge authority.
 For any custom `state/<id>.check.sh` you write yourself, keep it an ordinary single-link mode-`0700` file, print one line only when firstmate should wake, print nothing otherwise, finish before `FM_CHECK_TIMEOUT`, then bind its current bytes with `bin/fm-check-register.sh <id>` before the watcher may execute it.

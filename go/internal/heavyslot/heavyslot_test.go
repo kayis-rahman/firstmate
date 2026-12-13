@@ -189,7 +189,9 @@ func queued(t *testing.T, l *Lock, n int) {
 }
 
 func cappedLock(t *testing.T) *Lock {
-	l := NewWithConfig(t.TempDir(), DefaultConfig())
+	cfg := DefaultConfig()
+	cfg.MinFreeGB = 0
+	l := NewWithConfig(t.TempDir(), cfg)
 	l.Poll = 5 * time.Millisecond
 	return l
 }
@@ -310,6 +312,7 @@ func TestSimulatorWaiterNeverExceedsItsCap(t *testing.T) {
 
 func TestLongHoldIsReportedOnceAndNeverKilled(t *testing.T) {
 	cfg := DefaultConfig()
+	cfg.MinFreeGB = 0
 	cfg.WarnDefault = 10 * time.Minute
 	cfg.WarnByKind["gradle"] = time.Minute
 	l := NewWithConfig(t.TempDir(), cfg)
@@ -344,6 +347,7 @@ func TestLongHoldIsReportedOnceAndNeverKilled(t *testing.T) {
 
 func TestWarnOffNeverReports(t *testing.T) {
 	cfg := DefaultConfig()
+	cfg.MinFreeGB = 0
 	cfg.WarnByKind["godot"] = 0
 	l := NewWithConfig(t.TempDir(), cfg)
 	now := time.Now()

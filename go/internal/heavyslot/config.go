@@ -25,6 +25,18 @@ type Config struct {
 	Limits      []Limit
 	WarnDefault time.Duration            // 0 turns the default warning off
 	WarnByKind  map[string]time.Duration // 0 turns one kind's warning off
+	MinFreeGB   int                      // disk a job must leave free; 0 turns the check off
+	UseGB       map[string]int           // expected disk use by kind
+	UseDefault  int                      // expected use of an unlisted kind
+}
+
+// UseFor is the disk a job of kind is expected to write; 0 means it is never
+// checked (the disk cleanup runs as "hygiene" and must start on a full disk).
+func (c Config) UseFor(kind string) int {
+	if n, ok := c.UseGB[kind]; ok {
+		return n
+	}
+	return c.UseDefault
 }
 
 // DefaultConfig is the policy when config/heavy-slot is absent: three heavy
@@ -38,6 +50,12 @@ func DefaultConfig() Config {
 		},
 		WarnDefault: 45 * time.Minute,
 		WarnByKind:  map[string]time.Duration{},
+		MinFreeGB:   10,
+		UseDefault:  2,
+		UseGB: map[string]int{
+			"xcodebuild": 8, "xctest": 8, "gradle": 5, "emulator": 5, "android-emulator": 5,
+			"simulator": 4, "ios-simulator": 4, "remotion": 3, "hygiene": 0,
+		},
 	}
 }
 
@@ -122,8 +140,26 @@ func (c *Config) apply(f []string) error {
 		} else {
 			c.WarnByKind[f[1]] = d
 		}
+	case "min-free-gb":
+		if len(f) != 2 {
+			return fmt.Errorf("min-free-gb needs one number")
+		}
+		n, err := strconv.Atoi(f[1])
+		if err != nil || n < 0 {
+			return fmt.Errorf("min-free-gb %q must be a whole number of at least 0", f[1])
+		}
+		c.MinFreeGB = n
+	case "use":
+		if len(f) != 3 {
+			return fmt.Errorf("use needs <kind> <gb>")
+		}
+		n, err := strconv.Atoi(f[2])
+		if err != nil || n < 0 {
+			return fmt.Errorf("use %s %q must be a whole number of at least 0", f[1], f[2])
+		}
+		c.UseGB[f[1]] = n
 	default:
-		return fmt.Errorf("unknown directive %q (want capacity, limit or warn)", f[0])
+		return fmt.Errorf("unknown directive %q (want capacity, limit, warn, min-free-gb or use)", f[0])
 	}
 	return nil
 }

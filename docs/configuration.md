@@ -1628,6 +1628,13 @@ Only the file's presence is read, so its contents are ignored; remove it to retu
 
 The skill text owns the marker spelling, the tick order, and the reinforcement rule.
 
+## Claim guards
+
+A Claude primary's Stop hook, `bin/fm-claim-guard.sh stop-hook`, blocks a final message that names a pull request with no fresh live read, or that offers a merge of a user-visible change whose screenshots were not reviewed at its current head.
+Only a sentence that ends in `?`, says `merge`, and names the pull request by URL or `#number` counts as a merge offer.
+`bin/fm-claim-guard.sh`'s header and `--help` own the commands, the freshness window, and the hook's scope.
+It covers the Claude primary only; other primary harnesses have no such block.
+
 ## Stow guard (config/stow-guard)
 
 `config/stow-guard` is an optional local, gitignored file that asks a Claude primary to run `/stow` while there is still room before context compaction.
@@ -4323,6 +4330,10 @@ The daily fleet report carries the same records as one line, from `bin/fm-bearin
 `bin/fm-heavy-slot.sh` is one machine-wide queue for heavy local jobs (Godot, xcodebuild, an emulator or simulator, gradle, remotion); every home on the machine shares it, and the optional local, gitignored `config/heavy-slot` sets its policy.
 Without the file the pool allows three jobs in total, at most one job of an iPhone-simulator kind (`xcodebuild`, `xctest`, `simulator`, `ios-simulator`), and at most one of an Android-emulator kind (`emulator`, `android-emulator`).
 Any other kind, such as `godot`, `gradle` or `remotion`, shares only the total, so a game test and an Android build run beside an iPhone run.
+It also refuses (exit 73) a job whose expected disk use would not leave 10 GB free on the home volume or the working directory's volume.
+A job that fits alone but not beside the running jobs' expected use waits for them instead.
+The built-in expected use is 8 GB for `xcodebuild` and `xctest`, 5 for `gradle` and an Android emulator, 4 for an iPhone simulator, 3 for `remotion`, and 2 for any other kind; the disk cleanup's own `hygiene` kind is never checked.
+These are estimates to tune with `use` lines.
 
 ```
 capacity 3
@@ -4331,11 +4342,14 @@ limit emulator 1 emulator android-emulator
 warn 45m
 warn gradle 30m
 warn remotion off
+min-free-gb 10
+use xcodebuild 12
 ```
 
 Fields: `capacity <n>` is the total number of jobs.
 `limit <name> <max> <kind>...` caps the jobs whose kind is listed, together, and replaces a built-in limit of the same name or adds a new one.
 `warn <duration>` sets the long-hold age for every kind (default 45 minutes) and `warn <kind> <duration>` one kind's; `off` disables it.
+`min-free-gb <n>` sets the disk floor (`0` turns the check off, as does `FM_HEAVY_SLOT_MIN_FREE_GB=0`) and `use <kind> <gb>` one kind's expected disk use.
 Lines are whitespace separated and `#` starts a comment.
 `FM_HEAVY_SLOT_CAPACITY` overrides the total and keeps working, so `1` restores one job at a time.
 The file is read from `FM_CONFIG_OVERRIDE`, else `$FM_HOME/config`, else the code checkout's `config/`.
@@ -4343,6 +4357,7 @@ A malformed file or env value is an error that names the file and line and makes
 
 Service is first come, first served within every limit.
 A waiter held back only by its own kind's limit keeps its place but lets other kinds behind it start, and it starts first as soon as its limit and the total have room, so it is never starved.
+A waiter short only of disk room instead holds back every later job that uses disk until the running holders finish and it can start.
 `bin/fm-heavy-slot.sh status` lists each limit's use and flags a holder past its warning age as `LONG`.
 While the pool binary is built, the watcher checks at most every 60 seconds and queues one `check: heavy hold long: <kind> held <time> past <age> (pid, id)` wake per holder, reported once machine-wide by whichever home's watcher sees it first; the job is never stopped.
 `bin/fm-watch.sh`'s header owns that wake.
@@ -4386,7 +4401,7 @@ Each `sweep` and `report` first reads the free space on `/` and prints a `pressu
 Under the alarm (`low`) the build-cache steps (DerivedData and the Android leftovers) first queue for a heavy-job slot with `bin/fm-heavy-slot.sh acquire` for up to `heavy-slot-wait-minutes` (default 10, `0` never queues), hold it only for those steps, and skip them with a reason line when the slot stays busy; a dry run only says it would queue.
 Under the spawn floor (`deep`) the same steps also use tighter limits: DerivedData folders count as in use for 30 minutes instead of `scratch-idle-minutes`, and Gradle caches go after 7 days instead of 30.
 The `check: disk low` notification still fires once per crossing; the deeper cleanup runs on every sweep while the space stays low, and nothing but an explicit `sweep --yes` acts.
-The pool itself (total capacity, per-kind limits, long-hold warnings) is owned by [Heavy-job pool](#heavy-job-pool-configheavy-slot).
+The pool itself (total capacity, per-kind limits, disk floor, long-hold warnings) is owned by [Heavy-job pool](#heavy-job-pool-configheavy-slot).
 
 A `report` or `sweep` run that finds a mount under its threshold also queues one `check: disk low` wake, sharing the watcher's once-until-clear marker, so the supervisor learns of it even when the watcher is not running; it never stops a worker.
 The report lists every treehouse pool under the root, including secondmates' own roots, with owner and size; pools another home owns are report-only and never swept.

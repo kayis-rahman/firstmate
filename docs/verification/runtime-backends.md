@@ -3942,6 +3942,12 @@ A worker `needs-decision` written while the replaced process is down reaches the
 The re-registered park then polls for 15 seconds with no model request while the watcher beacon advances, and one registered check reaches the session exactly once through `codex queue`.
 It drives the app-server protocol the TUI uses, with a loopback model that runs only the commands the protocol asks for; it does not drive the interactive TUI itself.
 
+## Claude Stop payload for the claim guard
+
+On 2026-12-13, Claude Code 2.1.346 passed `last_assistant_message` to a project Stop hook, and a `{"decision":"block"}` answer from `bin/fm-claim-guard.sh stop-hook` reached the session as `Stop hook feedback:`, after which it ran the proof read the reason named.
+The message had already been emitted when the hook ran, so the guard corrects a claim rather than hiding it.
+Refresh with `FM_CLAIM_GUARD_LIVE=1 tests/fm-claim-guard-live-e2e.test.sh`.
+
 ## hc
 
 Measured on 2026-10-29 with `hc 0.1.13` on macOS (Darwin 27.0.0, `/bin/bash` 3.2.57), against private cores only: a unique `HC_SESSION`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` under a short `/tmp/fmhc.*` directory, and `HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`, and `HC_SCOPE` unset.
