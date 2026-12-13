@@ -153,3 +153,44 @@ func TestResolvedStatusCancelsReminderAndStaleAlert(t *testing.T) {
 		t.Fatalf("want only the first alert, got %v", got)
 	}
 }
+
+func TestAwayAlertsFeedOnlyWhileAwayAndOnlyUrgent(t *testing.T) {
+	g, write, _ := producerRig(t)
+	home := g.dir
+	cfg := Config{Enabled: true, AwayAlerts: true, ChannelID: channel, OwnerID: owner, StateDir: g.dir}
+	b, _ := json.Marshal(cfg)
+	if err := os.WriteFile(filepath.Join(home, "config", "discord-relay.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	feed := func() {
+		t.Helper()
+		if err := Feed(home, home); err != nil {
+			t.Fatal(err)
+		}
+		g.tick()
+	}
+	away := filepath.Join(home, "state", ".afk-contract")
+	write("a", "needs-decision [key=k]: not away yet\n")
+	feed()
+	if len(g.contents()) != 0 {
+		t.Fatalf("posted while present: %v", g.contents())
+	}
+	if err := os.WriteFile(away, []byte("version: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	feed() // baseline at the away entry
+	write("a", "working: step\nblocked [key=b]: host full\ndone: PR https://github.com/o/r/pull/9 green\n")
+	feed()
+	got := g.contents()
+	if len(got) != 2 || !strings.Contains(got[0], "blocker - a: host full") || !strings.Contains(got[1], "review-ready") {
+		t.Fatalf("away alerts: %v", got)
+	}
+	if err := os.WriteFile(away, []byte("version: 2\nmode: quiet\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write("a", "needs-decision [key=q]: quiet\n")
+	feed()
+	if len(g.contents()) != 2 {
+		t.Fatalf("posted in quiet mode: %v", g.contents())
+	}
+}

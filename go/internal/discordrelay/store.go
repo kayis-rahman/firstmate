@@ -27,8 +27,11 @@ type Event struct {
 	PostedAt time.Time `json:"posted_at"`
 	MsgID    string    `json:"msg_id,omitempty"`
 	Answered bool      `json:"answered"`
-	Reminded bool      `json:"reminded"`
-	Ref      string    `json:"ref,omitempty"` // "task/key" of the status record
+	Reminded bool      `json:"reminded"` // no further reminders
+	// Reminders sent so far, and when the last went out.
+	Reminders  int       `json:"reminders,omitempty"`
+	RemindedAt time.Time `json:"reminded_at"`
+	Ref        string    `json:"ref,omitempty"` // "task/key" of the status record
 }
 
 type Scope struct {

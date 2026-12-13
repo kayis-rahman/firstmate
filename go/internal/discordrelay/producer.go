@@ -73,10 +73,21 @@ func statusEvent(task, line string) (EventIn, bool) {
 
 func hash(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
+// awayPosture reports whether home records the away posture, which a quiet
+// record does not: the captain is present then.
+func awayPosture(home string) bool {
+	b, err := os.ReadFile(filepath.Join(home, "state", ".afk-contract"))
+	if err != nil {
+		return false
+	}
+	return !regexp.MustCompile(`(?m)^mode: quiet$`).Match(b)
+}
+
 // Feed queues an event for every status line of home written since the last
 // call. inboxHome is the home the relay is bound to, which differs from home
 // when the relay runs from a private home. It does nothing unless home's config
-// enables both the relay and status_events; the first enabled call only records
+// enables the relay and either status_events or, while the away posture is
+// recorded, away_alerts, which queues only urgent events and resolutions; the first enabled call only records
 // where each file ends.
 func Feed(home, inboxHome string) error {
 	stateDir := filepath.Join(home, "state")
@@ -91,7 +102,8 @@ func Feed(home, inboxHome string) error {
 		return err
 	}
 	cursorPath := filepath.Join(cfg.StateDir, "producer.json")
-	if !cfg.Enabled || !cfg.StatusEvents {
+	away := cfg.AwayAlerts && awayPosture(home)
+	if !cfg.Enabled || !(cfg.StatusEvents || away) {
 		// Turning it on again starts from then, not from a stale position.
 		if err := os.Remove(cursorPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -144,8 +156,8 @@ func Feed(home, inboxHome string) error {
 		cur, next, err := feedFile(path, cursors[name], baseline, func(off int64, ino uint64, line string) error {
 			task := strings.TrimSuffix(name, ".status")
 			e, ok := statusEvent(task, line)
-			if !ok {
-				return nil
+			if !ok || (!cfg.StatusEvents && e.Kind == "routine" && e.Resolves == "") {
+				return nil // away alerts carry only what needs the captain
 			}
 			// Ids sort by file then position, and repeat for a replayed line.
 			e.ID = fmt.Sprintf("st.%s.%012d.%s", hash(fmt.Sprintf("%s %d", name, ino))[:12], off, hash(line)[:8])

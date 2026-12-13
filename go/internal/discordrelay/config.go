@@ -24,6 +24,13 @@ type Config struct {
 	StatusEvents bool `json:"status_events,omitempty"`
 	// DigestMinutes is how long routine events collect; 0 means 10.
 	DigestMinutes int `json:"digest_minutes,omitempty"`
+	// AwayAlerts posts what needs the captain, and mentions him, while the away
+	// posture is recorded, even when StatusEvents is off.
+	AwayAlerts bool `json:"away_alerts,omitempty"`
+	// ReminderMinutes is the wait before each reminder; 0 means 1.
+	ReminderMinutes int `json:"reminder_minutes,omitempty"`
+	// MaxReminders caps the reminders per alert; 0 means 3.
+	MaxReminders int `json:"max_reminders,omitempty"`
 }
 
 func validSnowflake(id string) bool {
@@ -46,6 +53,8 @@ func LoadConfig(path string) (Config, error) {
 		"enabled": &c.Enabled, "channel_id": &c.ChannelID,
 		"owner_id": &c.OwnerID, "state_dir": &c.StateDir,
 		"status_events": &c.StatusEvents, "digest_minutes": &c.DigestMinutes,
+		"away_alerts": &c.AwayAlerts, "reminder_minutes": &c.ReminderMinutes,
+		"max_reminders": &c.MaxReminders,
 	}
 	for dec.More() {
 		key, err := dec.Token()
@@ -91,6 +100,12 @@ func (c *Config) Validate() error {
 	}
 	if c.DigestMinutes < 0 || c.DigestMinutes > 24*60 {
 		return errors.New("digest_minutes must be between 1 and 1440, or 0 for the default")
+	}
+	if c.ReminderMinutes < 0 || c.ReminderMinutes > 24*60 {
+		return errors.New("reminder_minutes must be between 1 and 1440, or 0 for the default")
+	}
+	if c.MaxReminders < 0 || c.MaxReminders > 20 {
+		return errors.New("max_reminders must be between 1 and 20, or 0 for the default")
 	}
 	return nil
 }

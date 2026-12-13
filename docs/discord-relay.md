@@ -19,9 +19,9 @@ Buttons and select menus, and replacing the front-desk mate, are follow-ups.
 | Acknowledged | The relay adds a ✅ reaction only after `fm-inbox.sh receipts --all-handled` reports the note handled. Both reactions are idempotent and recorded in `state.json` only after Discord accepts them. |
 | Answers | Reads `fm-inbox.sh receipts --all-replies` and posts native threaded replies to captured messages that have none yet; it keeps no read cursor, so restarted reply numbering cannot hide an answer. A reply still failing after five minutes is reported once as a firstmate inbox note, not on Discord. A stable nonce deduplicates retries within Discord’s short nonce window; a later retry after an ambiguous send can duplicate the reply. If the parent is missing, that answer stays queued and the error is logged; other mapped answers can still post. No standalone answer is posted. |
 | Urgent alerts | Event kinds `decision`, `review-ready`, `login`, and `blocker` are urgent. They are posted immediately and can push with the notification setup below. They post silently if the most recent observed captain message was within the last two minutes. On first start, alerts wait for the baseline to be saved. With a saved cursor, an incomplete inbound pass does not delay an alert; it can still push if recent owner activity has not been observed. |
-| Reminder | An alert without a later captain text reply referencing that alert gets a threaded “Still waiting on you” reminder after one minute. Other owner chat only counts as presence. Recent owner activity or an incomplete inbound pass holds the reminder without canceling it. Rejected sends remain eligible; the relay records completion only after Discord accepts the reminder. |
+| Reminder | An alert without a later captain text reply referencing that alert gets a threaded “Still waiting on you” reminder after `reminder_minutes` (default one), repeated at that gap up to `max_reminders` times. Other owner chat only counts as presence. Recent owner activity or an incomplete inbound pass holds the reminder without canceling it. Rejected sends remain eligible; the relay records completion only after Discord accepts the reminder. |
 | Digest | Events of kind `routine` are never pushed one by one. Once the oldest unsent one is `digest_minutes` old (default 10), one silent message lists them, one line per task with its latest update and a count of earlier ones. Nothing is sent when nothing is waiting. Updates that do not fit in one message wait for the next. |
-| Secrets | All posts have mentions disabled, a fixed length cap, and best-effort credential redaction. Do not send sensitive text or rely on the filter to make it safe. |
+| Secrets | Mentions are disabled on all posts except [away alerts](#away-alerts), which may mention only the owner. All posts have a fixed length cap and best-effort credential redaction. Do not send sensitive text or rely on the filter to make it safe. |
 
 On first start the relay baselines at the newest message without replaying history. Recent owner messages seen on the first page, including messages without text, count as presence but are not replayed into the inbox. A full baseline page may hide recent activity, so reminders wait two minutes after the baseline is saved and require a successful inbound pass. This in-memory hold does not delay alerts. A restart within about two minutes of a first start with a full baseline page loses the hold and may allow one early reminder.
 
@@ -100,6 +100,15 @@ The position in each file is kept in `producer.json` in `state_dir` and moves on
 The first enabled pass records where each file ends and sends no history, and so does the first pass after turning `status_events` off and on again.
 A status file removed before it is read, such as by task cleanup while the pump is down, is not recovered.
 
+## Away alerts
+
+With `away_alerts: true`, the relay is fed from the status records while the home records the away posture, with no need for `status_events`.
+Only `decision`, `login`, `blocker` and `review-ready` events and `resolved` lines are fed, so what the away session or return brief would list as waiting on the captain reaches Discord and routine progress does not.
+Each alert and reminder starts with a mention of `owner_id` so a phone notifies, unless the captain was just active in the channel and the post is silent; the bot may mention only that one user.
+Entering the posture records where each status file ends, so nothing older is replayed, and leaving it (or entering quiet mode) stops the feed.
+Setting `status_events` as well keeps the digest and the routine events as before.
+`bin/fm-afk-contract.sh` reads the config at entry and announces Discord reach.
+
 ## Event hooks
 
 Use `emit` to queue events by hand. The private, scope-checked `events/` directory is the producer trust boundary; grant write access only to trusted producers. First start the relay to bind the state directory; `emit` refuses an unbound directory or a mismatch in channel, owner, or inbox home. Once bound, `emit` can queue events whether or not the reader is running. Spool filenames are the lowercase hex encoding of the exact occurrence ID followed by `.json`.
@@ -110,7 +119,7 @@ Alerts, reminders and digests are delivered at least once: a crash after Discord
 
 ## Shadow test, cutover and rollback
 
-For both shadow and live use, set the captain’s Discord notification setting for the relay channel to **All Messages**, leave the channel unmuted, and enable push notifications on the receiving device. The relay does not use mentions to trigger alerts or reminders.
+For both shadow and live use, set the captain’s Discord notification setting for the relay channel to **All Messages**, leave the channel unmuted, and enable push notifications on the receiving device. Only with `away_alerts` do alerts and reminders also mention the owner.
 
 Stop the relay before changing the bot’s channel permissions. Losing **Read Message History** can look like an empty channel at baseline or no new messages during polling. Restore the required permissions before restarting.
 

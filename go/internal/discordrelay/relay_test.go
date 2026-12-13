@@ -1056,3 +1056,88 @@ esac
 		t.Fatalf("replies: %v %v", rs, err)
 	}
 }
+
+func TestRemindersRepeatAtTheConfiguredGapUpToTheCap(t *testing.T) {
+	g, n := alertRig(t)
+	g.r.RemindEvery, g.r.MaxReminders = 2*time.Minute, 3
+	for i := 0; i < 8; i++ {
+		g.now = g.now.Add(2 * time.Minute)
+		g.tick()
+	}
+	ps := g.f.postsSnapshot()
+	if len(ps) != n+3 {
+		t.Fatalf("want exactly 3 reminders, got %d posts after the alert", len(ps)-n)
+	}
+	if e := g.r.St.S.Events["d1"]; e.Reminders != 3 || !e.Reminded || e.Text != "" {
+		t.Fatalf("reminder bookkeeping: %+v", e)
+	}
+}
+
+func TestReminderGapHoldsBetweenRepeats(t *testing.T) {
+	g, n := alertRig(t)
+	g.r.RemindEvery, g.r.MaxReminders = 5*time.Minute, 2
+	g.now = g.now.Add(4 * time.Minute)
+	g.tick()
+	if len(g.f.postsSnapshot()) != n {
+		t.Fatal("reminded before the configured gap")
+	}
+	g.now = g.now.Add(time.Minute)
+	g.tick()
+	g.now = g.now.Add(4 * time.Minute)
+	g.tick()
+	if len(g.f.postsSnapshot()) != n+1 {
+		t.Fatal("second reminder came before its gap")
+	}
+}
+
+func TestOwnerMentionedOnPushingAlertsOnly(t *testing.T) {
+	g := newRig(t)
+	g.baseline()
+	g.r.MentionOwner = true
+	g.emit(EventIn{ID: "d1", Kind: "decision", Text: "pick option"})
+	g.tick()
+	ps := g.f.postsSnapshot()
+	if len(ps) != 1 || !strings.HasPrefix(ps[0].Content, "<@"+owner+"> 🔔 decision") {
+		t.Fatalf("alert must mention the owner: %+v", ps)
+	}
+	g.now = g.now.Add(2 * time.Minute)
+	g.tick()
+	ps = g.f.postsSnapshot()
+	if len(ps) != 2 || !strings.HasPrefix(ps[1].Content, "<@"+owner+"> Still waiting") {
+		t.Fatalf("reminder must mention the owner: %+v", ps)
+	}
+}
+
+func TestHTTPPostAllowsOnlyTheOwnerMention(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(`{"id":"1"}`))
+	}))
+	defer srv.Close()
+	h := &HTTPChat{Channel: channel, Token: "not-a-real-token", Owner: owner, base: srv.URL}
+	if _, err := h.Post("<@"+owner+"> hi <@999>", "", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	am := body["allowed_mentions"].(map[string]any)
+	if users, _ := am["users"].([]any); len(users) != 1 || users[0] != owner || len(am["parse"].([]any)) != 0 {
+		t.Fatalf("allowed_mentions: %v", am)
+	}
+	if _, err := h.Post("plain", "", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := body["allowed_mentions"].(map[string]any)["users"]; has {
+		t.Fatal("a post without the owner mention must allow none")
+	}
+}
+
+func TestConfigReminderLimits(t *testing.T) {
+	c := Config{ChannelID: channel, OwnerID: owner, StateDir: "/x", ReminderMinutes: 1441}
+	if c.Validate() == nil {
+		t.Fatal("reminder_minutes over a day accepted")
+	}
+	c = Config{ChannelID: channel, OwnerID: owner, StateDir: "/x", MaxReminders: 21}
+	if c.Validate() == nil {
+		t.Fatal("max_reminders over 20 accepted")
+	}
+}

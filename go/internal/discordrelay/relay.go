@@ -77,6 +77,9 @@ type Relay struct {
 	Now               func() time.Time
 	Logf              func(format string, args ...any)
 	DigestEvery       time.Duration // 0 means defaultDigest
+	RemindEvery       time.Duration // gap between reminders; 0 means one minute
+	MaxReminders      int           // reminders per alert; 0 means one
+	MentionOwner      bool          // alerts and reminders mention the owner so a phone pushes
 	baselineHoldUntil time.Time
 	unsent            map[string]*unsent
 }
@@ -391,8 +394,9 @@ func (r *Relay) dispatchEvents() error {
 	var errs []error
 	for _, id := range ids {
 		e := s.Events[id]
-		msg := "🔔 " + e.Kind + " - " + e.Text
-		mid, err := r.Chat.Post(msg, "", r.active(r.Now()), "")
+		silent := r.active(r.Now())
+		msg := r.mention(silent) + "🔔 " + e.Kind + " - " + e.Text
+		mid, err := r.Chat.Post(msg, "", silent, "")
 		if err != nil {
 			errs = append(errs, fmt.Errorf("alert %s: %w", id, err))
 			continue
@@ -405,15 +409,35 @@ func (r *Relay) dispatchEvents() error {
 	return errors.Join(errs...)
 }
 
+// mention is the owner mention an alert or reminder starts with; a silent post
+// skips it because it must not push.
+func (r *Relay) mention(silent bool) string {
+	if !r.MentionOwner || silent {
+		return ""
+	}
+	return "<@" + r.St.S.Scope.OwnerID + "> "
+}
+
 func (r *Relay) remind() error {
 	s := &r.St.S
 	now := r.Now()
+	every, limit := r.RemindEvery, r.MaxReminders
+	if every <= 0 {
+		every = time.Minute
+	}
+	if limit <= 0 {
+		limit = 1
+	}
 	if now.Before(r.baselineHoldUntil) || r.active(now) {
 		return nil // suppressed while he is in the chat; re-evaluated next tick
 	}
 	ids := make([]string, 0)
 	for id, e := range s.Events {
-		if alertKinds[e.Kind] && e.Posted && !e.Answered && !e.Reminded && now.Sub(e.PostedAt) >= time.Minute {
+		last := e.PostedAt
+		if !e.RemindedAt.IsZero() {
+			last = e.RemindedAt
+		}
+		if alertKinds[e.Kind] && e.Posted && !e.Answered && !e.Reminded && now.Sub(last) >= every {
 			ids = append(ids, id)
 		}
 	}
@@ -421,11 +445,15 @@ func (r *Relay) remind() error {
 	var errs []error
 	for _, id := range ids {
 		e := s.Events[id]
-		if _, err := r.Chat.Post("Still waiting on you: "+e.Kind+" - "+e.Text, e.MsgID, false, ""); err != nil {
+		if _, err := r.Chat.Post(r.mention(false)+"Still waiting on you: "+e.Kind+" - "+e.Text, e.MsgID, false, ""); err != nil {
 			errs = append(errs, fmt.Errorf("reminder %s: %w", id, err))
 			continue
 		}
-		e.Reminded, e.Text = true, ""
+		e.Reminders++
+		e.RemindedAt = now
+		if e.Reminders >= limit {
+			e.Reminded, e.Text = true, ""
+		}
 		if err := r.St.Save(); err != nil {
 			return err
 		}
