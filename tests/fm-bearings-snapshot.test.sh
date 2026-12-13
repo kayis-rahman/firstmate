@@ -1092,16 +1092,23 @@ test_jev_guard_line() {
 
   printf '{"state":"ok","ts":1,"day":{"date":"2026-07-11","start_pct":98,"share_limit":19.6}}\n' \
     > "$home/state/jev-quota-guard.json"
-  printf '{"fetched_at":1,"ok":true,"five_hour":80,"weekly":95.5}\n' > "$home/state/jev-quota-cache.json"
+  printf '{"fetched_at":1783760460,"ok":true,"five_hour":80,"weekly":95.5}\n' > "$home/state/jev-quota-cache.json"
   printf '{"ts":1783760400,"from":"","to":"ok"}\n' > "$home/state/jev-quota-guard.log"
-  [ "$(line)" = "$prefix ok, 5-hour 80% left, weekly 95.5% left, today's share used 2.5% of 19.6%, last state change 2026-07-11T09:00:00Z" ] \
+  [ "$(line)" = "$prefix ok, 5-hour 80% left, weekly 95.5% left (read 2026-07-11T09:01:00Z), today's share used 2.5% of 19.6%, last state change 2026-07-11T09:00:00Z" ] \
     || fail "ok line wrong: $(line)"
 
   printf '{"state":"five_hour_low","ts":1,"day":{"date":"2026-07-10","start_pct":98,"share_limit":19.6}}\n' \
     > "$home/state/jev-quota-guard.json"
-  printf '{"fetched_at":1,"ok":true,"five_hour":5,"weekly":60}\n' > "$home/state/jev-quota-cache.json"
-  [ "$(line)" = "$prefix paused for low quota, 5-hour 5% left, weekly 60% left, today's share used unknown, last state change 2026-07-11T09:00:00Z" ] \
+  printf '{"fetched_at":1783760460,"ok":true,"five_hour":5,"weekly":60}\n' > "$home/state/jev-quota-cache.json"
+  [ "$(line)" = "$prefix paused for low quota, 5-hour 5% left, weekly 60% left (read 2026-07-11T09:01:00Z), today's share used unknown, last state change 2026-07-11T09:00:00Z" ] \
     || fail "paused line wrong: $(line)"
+
+  rm "$home/state/jev-quota-guard.log"
+  [ "$(line)" = "$prefix paused for low quota, 5-hour 5% left, weekly 60% left (read 2026-07-11T09:01:00Z), today's share used unknown, last state change unknown" ] \
+    || fail "missing change log must only blank its timestamp, got: $(line)"
+  printf '{"ts":17837' > "$home/state/jev-quota-guard.log"
+  [ "$(line)" = "$prefix paused for low quota, 5-hour 5% left, weekly 60% left (read 2026-07-11T09:01:00Z), today's share used unknown, last state change unknown" ] \
+    || fail "partial change log must only blank its timestamp, got: $(line)"
   pass "Jev quota guard line reports ok, paused, and no data"
 }
 

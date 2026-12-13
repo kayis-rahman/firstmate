@@ -366,15 +366,17 @@ jev_guard_line() {  # <state-dir>
     def obj: try (fromjson | objects) catch null;
     def pct: if type == "number" then "\((. * 10 | round) / 10)%" else "unknown" end;
     ($state | obj) as $s
-    | (($cache | obj) // {} | if .ok == true then . else {} end) as $c
+    | (($cache | obj) // {}) as $r
+    | (($r.fetched_at | todate?) // "unknown") as $read
+    | ($r | if .ok == true then . else {} end) as $c
     | ({ok:"ok", unknown:"unknown", five_hour_low:"paused for low quota",
         weekly_low:"paused for low quota", daily_share_spent:"paused for low quota"}[$s.state // ""]) as $label
     | if $label == null then empty else
         (if $s.day.date == ($now | fromdateiso8601 | strflocaltime("%Y-%m-%d")) and ($c.weekly | type) == "number"
          then "\([$s.day.start_pct - $c.weekly, 0] | max | pct) of \($s.day.share_limit | pct)"
          else "unknown" end) as $used
-        | (($change | obj | .ts | todate) // "unknown") as $changed
-        | "Jev quota guard: \($label), 5-hour \($c.five_hour | pct) left, weekly \($c.weekly | pct) left, today\u0027s share used \($used), last state change \($changed)"
+        | (($change | obj | .ts | todate?) // "unknown") as $changed
+        | "Jev quota guard: \($label), 5-hour \($c.five_hour | pct) left, weekly \($c.weekly | pct) left (read \($read)), today\u0027s share used \($used), last state change \($changed)"
       end
   ' 2>/dev/null)
   printf '%s\n' "${line:-Jev quota guard: no data}"
