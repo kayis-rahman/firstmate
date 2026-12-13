@@ -67,6 +67,24 @@
 #   confidence floors, `why`, or `use`. With no rules, it returns a non-clear
 #   result so firstmate keeps using the existing intake.
 #
+# Fixed rule table: an optional top-level "table" array in the rules file is
+#   checked first, in order, before the opt-in gate and before any model call.
+#   Each entry is {"name", "match": {"project"?, "task"?}, "use", "approval"?,
+#   "floor"?}: "project" equals --project (case-insensitive) and "task" is a
+#   case-insensitive regex on the task id (the brief's data/<id>/ directory);
+#   every key present must match. A match resolves that entry's "use" through
+#   the same approval, floor, and quota gates as a rule, needs no provider key,
+#   and never calls Jev. With no match the model is asked as described above.
+#   A rules file with a "table" is validated before the lookup and the opt-in
+#   gate, as is one that is not JSON.
+#
+# Outcome log: every task-bound outcome appends one JSON line
+#   {"ts", "event": "resolve", "task", "source" (table, jev, single-profile,
+#   quota-guard, or none), "rule", "status", "pick", "confidence"} to
+#   <state>/dispatch-outcomes.jsonl (FM_STATE_OVERRIDE, else $FM_HOME/state).
+#   bin/fm-spawn.sh appends the matching "spawn" line saying whether the pick
+#   was used or overridden, and bin/fm-jev-report.sh reads both.
+#
 # Shared-quota opt-out: an optional top-level "shared_quota": true in the
 #   rules file declares this home draws every provider's usage from one single
 #   shared budget, so per-provider quota rows do not describe what is left.
@@ -94,6 +112,7 @@
 # Output (stdout, TOON-style block):
 #   dispatch-resolve:
 #     status: clear | ambiguous | escalate | error
+#     source: table <name> | jev | single-profile
 #     model/latency_ms/tokens, rule (when excerpt) and confidence, probabilities
 #     fallback: <runner-up rule taken when the picked rule missed its own floor>
 #     reason: <why the status is not clear>
@@ -178,6 +197,12 @@ DEFAULT_WHEN="No listed rule applies to this task."
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 record_task() {
   [ -n "$TASK_RECORD" ] || return 0
+  if ! { mkdir -p "${OUTCOME_LOG%/*}" && jq -cn --arg task "$TASK_ID" --arg status "$1" --argjson profile "${2:-null}" \
+      --arg source "$LOG_SOURCE" --arg rule "$LOG_RULE" --argjson confidence "$LOG_CONFIDENCE" \
+      '{ts: (now | floor), event: "resolve", task: $task, source: $source, rule: (if $rule == "" then null else $rule end),
+        status: $status, pick: $profile, confidence: $confidence}' >> "$OUTCOME_LOG"; } 2>/dev/null; then
+    echo "dispatch-resolve: could not append $OUTCOME_LOG" >&2
+  fi
   if ! { jq -cn --arg task "$TASK_ID" --arg status "$1" --argjson profile "${2:-null}" \
       '{task: $task, status: $status, profile: $profile}' > "$TASK_RECORD.tmp.$$" \
       && mv -f -- "$TASK_RECORD.tmp.$$" "$TASK_RECORD"; } 2>/dev/null; then
@@ -214,6 +239,8 @@ usage() {
 BRIEF='' PROJECT='' RULES_PATH="$CONFIG/crew-dispatch.json" RULES=''
 NEVER_SEND_PATH="$CONFIG/dispatch-never-send"
 CRED_PATH="$CONFIG/dispatch-credential-sources.json"
+OUTCOME_LOG="${FM_STATE_OVERRIDE:-$FM_HOME/state}/dispatch-outcomes.jsonl"
+LOG_SOURCE=none LOG_RULE='' LOG_CONFIDENCE=null
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) [ $# -ge 2 ] || die "--project needs a value"; PROJECT=$2; shift 2 ;;
@@ -238,6 +265,98 @@ if [ "$(basename -- "$BRIEF")" = brief.md ] && [ -n "$task_dir" ] && [ -n "$data
   if [ -e "$TASK_RECORD" ] || [ -L "$TASK_RECORD" ]; then
     rm -f -- "$TASK_RECORD" || die "could not clear the previous dispatch resolution: $TASK_RECORD"
   fi
+fi
+
+load_rules() {
+RULES=$(mktemp) || die "mktemp failed"
+trap 'rm -f "$RULES"' EXIT
+cp "$RULES_PATH" "$RULES" || die "could not snapshot rules file: $RULES_PATH"
+chmod 400 "$RULES" || die "could not protect rules snapshot"
+VERIFIED_HARNESSES=$(fm_control_harnesses | jq -Rsc 'split("\n") | map(select(length > 0))')
+
+# The fields this tool consumes must be well formed; bootstrap owns the wider
+# schema diagnostic, but an intake never selects around a malformed file.
+rules_err=$(jq -r --argjson verified_harnesses "$VERIFIED_HARNESSES" --arg provider_re "$FM_QUOTA_PROVIDER_ID_RE" '
+  def verified($h): $verified_harnesses | index($h);
+  def provider_id($p): ($p | type) == "string" and ($p | test($provider_re));
+  def effort_ok($h; $m; $e):
+    if $e == null then true
+    elif ($e | type) != "string" then false
+    elif $e == "ultra" then (($h == "pi" or $h == "pi-signed") and (($m | type) == "string") and ($m | startswith("codex-native/")) and ($m | length) > 13)
+    elif $h == "claude" then (["low","medium","high","xhigh","max"] | index($e)) != null
+    elif $h == "codex" then ((["low","medium","high","xhigh"] | index($e)) != null or ($e == "max" and $m == "gpt-5.6-luna"))
+    elif $h == "grok" or $h == "agy" then (["low","medium","high"] | index($e)) != null
+    elif $h == "pi" or $h == "pi-signed" or $h == "omp" or $h == "muse" then (["low","medium","high","xhigh","max"] | index($e)) != null
+    elif $h == "rovo" then (["low","medium","high","max"] | index($e)) != null
+    elif $h == "opencode" or $h == "kimi" or $h == "cursor" then false
+    else true end;
+  def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
+  def entries: (.rules // []) + (.table // []);
+  def floor_bad($f; $need_provider):
+    ($f | type) != "object"
+    or (($f.scope | type) != "string") or (($f.scope | length) == 0)
+    or (($f.min_percent | type) != "number") or ($f.min_percent < 0) or ($f.min_percent > 100)
+    or (if $need_provider
+        then (provider_id($f.provider) | not)
+        else ($f | has("provider"))
+        end);
+  def profile_bad($p):
+    ($p | type) != "object"
+    or (($p.harness | type) != "string") or (($p.harness | length) == 0)
+    or ($p | has("model") and ((.model | type) != "string" or (.model | length) == 0))
+    or ($p | has("effort") and ((.effort | type) != "string" or (.effort | length) == 0))
+    or ($p | has("provider") and (provider_id(.provider) | not))
+    or ($p | has("floor") and floor_bad(.floor; false));
+  def duplicate_profiles($items):
+    ($items | map([.harness, (.model // null), (.effort // null)] | @json)) as $keys
+    | ($keys | length) != ($keys | unique | length);
+  if type != "object" then "top-level value must be an object"
+  elif has("preferred_provider") and (provider_id(.preferred_provider) | not) then "preferred_provider must be a lowercase provider ID (for example codex)"
+  elif has("rules") and (.rules | type) != "array" then "rules must be an array"
+  elif any((.rules // [])[]; type != "object") then "each rule must be an object"
+  elif any((.rules // [])[]; (.when | type) != "string" or (.when | length) == 0) then "each rule needs non-empty when"
+  elif has("table") and (.table | type) != "array" then "table must be an array"
+  elif any((.table // [])[]; type != "object" or (.name | type) != "string" or (.name | length) == 0) then "each table entry needs a non-empty name"
+  elif ((.table // []) | map(.name) | length != (unique | length)) then "table names must be unique"
+  elif any((.table // [])[]; (.match | type) != "object" or (.match | length) == 0 or
+      any(.match | to_entries[]; (.key != "project" and .key != "task") or (.value | type) != "string" or (.value | length) == 0))
+    then "each table entry match needs non-empty project and/or task strings"
+  elif any((.table // [])[]; .match.task != null and (.match.task as $re | try ("" | test($re) | false) catch true)) then "table match.task must be a valid regex"
+  elif any(entries[]; (profiles(.use) | length) == 0) then "each rule needs at least one use profile"
+  elif any(entries[]; has("approval") and .approval != "captain") then "approval must be \"captain\" when present"
+  elif any((.rules // [])[]; has("min_confidence") and ((.min_confidence | type) != "number" or .min_confidence < 0 or .min_confidence > 1)) then "min_confidence must be a number from 0 through 1 when present"
+  elif any((.rules // [])[]; has("select") and ((.select | type) != "string" or (.select | length) == 0)) then "select must be a non-empty string"
+  elif any((.rules // [])[]; has("select") and .select != "quota-balanced") then
+    "unknown select: " + ([.rules[] | select(has("select") and .select != "quota-balanced") | .select] | unique | join(", "))
+  elif has("shared_quota") and (.shared_quota | type) != "boolean" then "shared_quota must be true or false when present"
+  elif any(entries[]; has("floor") and floor_bad(.floor; true)) then "rule floor needs scope, min_percent 0..100, and provider matching ^[a-z0-9]+(-[a-z0-9]+)*\\z"
+  elif any(entries[] | profiles(.use)[]; type == "object" and has("quota_scope") and ((.quota_scope | type) != "string" or (.quota_scope | length) == 0)) then "each use profile quota_scope must be a non-empty string when present"
+  elif any(entries[] | profiles(.use)[]; profile_bad(.)) then "each use profile needs harness; model, effort, and floor must be well formed, and provider must match ^[a-z0-9]+(-[a-z0-9]+)*\\z when present"
+  elif any(entries[]; duplicate_profiles(profiles(.use))) then "each rule use must not contain duplicate harness, model, and effort profiles"
+  elif any(entries[] | profiles(.use)[]; (verified(.harness) | not)) then "each use profile must name a verified harness"
+  elif any(entries[] | profiles(.use)[]; (effort_ok(.harness; .model; .effort) | not)) then "each use profile effort must be supported by its harness and model"
+  elif has("default") and (profiles(.default) | length) == 0 then "default must be a profile object or non-empty profile array"
+  elif has("default") and any(profiles(.default)[]; type == "object" and has("quota_scope") and ((.quota_scope | type) != "string" or (.quota_scope | length) == 0)) then "each default profile quota_scope must be a non-empty string when present"
+  elif has("default") and any(profiles(.default)[]; profile_bad(.)) then "each default profile needs harness; model, effort, and floor must be well formed, and provider must match ^[a-z0-9]+(-[a-z0-9]+)*\\z when present"
+  elif has("default") and duplicate_profiles(profiles(.default)) then "default must not contain duplicate harness, model, and effort profiles"
+  elif has("default") and any(profiles(.default)[]; (verified(.harness) | not)) then "each default profile must name a verified harness"
+  elif has("default") and any(profiles(.default)[]; (effort_ok(.harness; .model; .effort) | not)) then "each default profile effort must be supported by its harness and model"
+  else empty end
+' "$RULES" 2>/dev/null) || die "malformed rules file: $RULES_PATH (not JSON)"
+[ -z "$rules_err" ] || die "malformed rules file: $RULES_PATH - $rules_err"
+}
+
+# ---- fixed rule table ------------------------------------------------------------
+# First matching "table" entry wins; a match needs no provider, key, or model.
+TABLE_HIT=''
+if [ -r "$BRIEF" ] && [ -r "$RULES_PATH" ] && command -v jq >/dev/null 2>&1 \
+  && [ "$(jq -r 'has("table")' "$RULES_PATH" 2>/dev/null)" != false ]; then
+  load_rules
+  TABLE_HIT=$(jq -r --arg project "$PROJECT" --arg task "$TASK_ID" '
+    first((.table // [])[] | select(
+      (.match.project == null or (.match.project | ascii_downcase) == ($project | ascii_downcase)) and
+      (.match.task == null or (.match.task as $re | $task | test($re; "i")))
+    )) | .name' "$RULES") || die "could not read the rule table: $RULES_PATH"
 fi
 
 # ---- opt-in gate ---------------------------------------------------------------
@@ -295,6 +414,8 @@ select_typesafe_path() {
   TS_PATH=$validated
 }
 
+DISPATCH_PROVIDER='' DISPATCH_MODEL='' ENDPOINT='' TIMEOUT='' KEY_PRIVATE=''
+if [ -z "$TABLE_HIT" ]; then
 DISPATCH_PROVIDER=${FM_DISPATCH_PROVIDER:-}
 [ -n "$DISPATCH_PROVIDER" ] || DISPATCH_PROVIDER=$(fmx_env_get FM_DISPATCH_PROVIDER "$FM_HOME/.env")
 DISPATCH_MODEL=${FM_DISPATCH_MODEL:-}
@@ -345,6 +466,7 @@ case "$DISPATCH_PROVIDER" in
   systemone) ENDPOINT=$DISPATCH_BASE_URL/v1/systemone TIMEOUT=$SO_TIMEOUT KEY_PRIVATE=$DISPATCH_API_KEY_PRIVATE ;;
   openai) ENDPOINT=$OA_BASE/v1/decisions TIMEOUT=$OA_TIMEOUT KEY_PRIVATE=$OPENAI_API_KEY_PRIVATE ;;
 esac
+fi
 export -n KEY_PRIVATE 2>/dev/null || true
 
 # ---- inputs --------------------------------------------------------------------
@@ -353,74 +475,17 @@ export -n KEY_PRIVATE 2>/dev/null || true
 [ -e "$RULES_PATH" ] || [ -L "$RULES_PATH" ] || no_rules
 [ -r "$RULES_PATH" ] || die "rules file not readable: $RULES_PATH"
 command -v jq >/dev/null 2>&1 || die "jq required"
-RULES=$(mktemp) || die "mktemp failed"
-trap 'rm -f "$RULES"' EXIT
-cp "$RULES_PATH" "$RULES" || die "could not snapshot rules file: $RULES_PATH"
-chmod 400 "$RULES" || die "could not protect rules snapshot"
-VERIFIED_HARNESSES=$(fm_control_harnesses | jq -Rsc 'split("\n") | map(select(length > 0))')
+[ -n "$RULES" ] || load_rules
 
-# The fields this tool consumes must be well formed; bootstrap owns the wider
-# schema diagnostic, but an intake never selects around a malformed file.
-rules_err=$(jq -r --argjson verified_harnesses "$VERIFIED_HARNESSES" --arg provider_re "$FM_QUOTA_PROVIDER_ID_RE" '
-  def verified($h): $verified_harnesses | index($h);
-  def provider_id($p): ($p | type) == "string" and ($p | test($provider_re));
-  def effort_ok($h; $m; $e):
-    if $e == null then true
-    elif ($e | type) != "string" then false
-    elif $e == "ultra" then (($h == "pi" or $h == "pi-signed") and (($m | type) == "string") and ($m | startswith("codex-native/")) and ($m | length) > 13)
-    elif $h == "claude" then (["low","medium","high","xhigh","max"] | index($e)) != null
-    elif $h == "codex" then ((["low","medium","high","xhigh"] | index($e)) != null or ($e == "max" and $m == "gpt-5.6-luna"))
-    elif $h == "grok" or $h == "agy" then (["low","medium","high"] | index($e)) != null
-    elif $h == "pi" or $h == "pi-signed" or $h == "omp" or $h == "muse" then (["low","medium","high","xhigh","max"] | index($e)) != null
-    elif $h == "rovo" then (["low","medium","high","max"] | index($e)) != null
-    elif $h == "opencode" or $h == "kimi" or $h == "cursor" then false
-    else true end;
-  def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
-  def floor_bad($f; $need_provider):
-    ($f | type) != "object"
-    or (($f.scope | type) != "string") or (($f.scope | length) == 0)
-    or (($f.min_percent | type) != "number") or ($f.min_percent < 0) or ($f.min_percent > 100)
-    or (if $need_provider
-        then (provider_id($f.provider) | not)
-        else ($f | has("provider"))
-        end);
-  def profile_bad($p):
-    ($p | type) != "object"
-    or (($p.harness | type) != "string") or (($p.harness | length) == 0)
-    or ($p | has("model") and ((.model | type) != "string" or (.model | length) == 0))
-    or ($p | has("effort") and ((.effort | type) != "string" or (.effort | length) == 0))
-    or ($p | has("provider") and (provider_id(.provider) | not))
-    or ($p | has("floor") and floor_bad(.floor; false));
-  def duplicate_profiles($items):
-    ($items | map([.harness, (.model // null), (.effort // null)] | @json)) as $keys
-    | ($keys | length) != ($keys | unique | length);
-  if type != "object" then "top-level value must be an object"
-  elif has("preferred_provider") and (provider_id(.preferred_provider) | not) then "preferred_provider must be a lowercase provider ID (for example codex)"
-  elif has("rules") and (.rules | type) != "array" then "rules must be an array"
-  elif any((.rules // [])[]; type != "object") then "each rule must be an object"
-  elif any((.rules // [])[]; (.when | type) != "string" or (.when | length) == 0) then "each rule needs non-empty when"
-  elif any((.rules // [])[]; (profiles(.use) | length) == 0) then "each rule needs at least one use profile"
-  elif any((.rules // [])[]; has("approval") and .approval != "captain") then "approval must be \"captain\" when present"
-  elif any((.rules // [])[]; has("min_confidence") and ((.min_confidence | type) != "number" or .min_confidence < 0 or .min_confidence > 1)) then "min_confidence must be a number from 0 through 1 when present"
-  elif any((.rules // [])[]; has("select") and ((.select | type) != "string" or (.select | length) == 0)) then "select must be a non-empty string"
-  elif any((.rules // [])[]; has("select") and .select != "quota-balanced") then
-    "unknown select: " + ([.rules[] | select(has("select") and .select != "quota-balanced") | .select] | unique | join(", "))
-  elif has("shared_quota") and (.shared_quota | type) != "boolean" then "shared_quota must be true or false when present"
-  elif any((.rules // [])[]; has("floor") and floor_bad(.floor; true)) then "rule floor needs scope, min_percent 0..100, and provider matching ^[a-z0-9]+(-[a-z0-9]+)*\\z"
-  elif any((.rules // [])[] | profiles(.use)[]; type == "object" and has("quota_scope") and ((.quota_scope | type) != "string" or (.quota_scope | length) == 0)) then "each use profile quota_scope must be a non-empty string when present"
-  elif any((.rules // [])[] | profiles(.use)[]; profile_bad(.)) then "each use profile needs harness; model, effort, and floor must be well formed, and provider must match ^[a-z0-9]+(-[a-z0-9]+)*\\z when present"
-  elif any((.rules // [])[]; duplicate_profiles(profiles(.use))) then "each rule use must not contain duplicate harness, model, and effort profiles"
-  elif any((.rules // [])[] | profiles(.use)[]; (verified(.harness) | not)) then "each use profile must name a verified harness"
-  elif any((.rules // [])[] | profiles(.use)[]; (effort_ok(.harness; .model; .effort) | not)) then "each use profile effort must be supported by its harness and model"
-  elif has("default") and (profiles(.default) | length) == 0 then "default must be a profile object or non-empty profile array"
-  elif has("default") and any(profiles(.default)[]; type == "object" and has("quota_scope") and ((.quota_scope | type) != "string" or (.quota_scope | length) == 0)) then "each default profile quota_scope must be a non-empty string when present"
-  elif has("default") and any(profiles(.default)[]; profile_bad(.)) then "each default profile needs harness; model, effort, and floor must be well formed, and provider must match ^[a-z0-9]+(-[a-z0-9]+)*\\z when present"
-  elif has("default") and duplicate_profiles(profiles(.default)) then "default must not contain duplicate harness, model, and effort profiles"
-  elif has("default") and any(profiles(.default)[]; (verified(.harness) | not)) then "each default profile must name a verified harness"
-  elif has("default") and any(profiles(.default)[]; (effort_ok(.harness; .model; .effort) | not)) then "each default profile effort must be supported by its harness and model"
-  else empty end
-' "$RULES" 2>/dev/null) || die "malformed rules file: $RULES_PATH (not JSON)"
-[ -z "$rules_err" ] || die "malformed rules file: $RULES_PATH - $rules_err"
+# A table hit becomes the only rule, so every gate below applies to it unchanged.
+if [ -n "$TABLE_HIT" ]; then
+  HIT=$(jq -c --arg name "$TABLE_HIT" '
+    .rules = [first(.table[] | select(.name == $name))
+      | {when: ("table: " + .name), use}
+        + (if .approval then {approval} else {} end) + (if .floor then {floor} else {} end)]' "$RULES") \
+    || die "could not apply the table entry: $TABLE_HIT"
+  { chmod 600 "$RULES" && printf '%s\n' "$HIT" > "$RULES"; } || die "could not apply the table entry: $TABLE_HIT"
+fi
 
 missing_provider=$(jq -r '
   def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
@@ -512,13 +577,21 @@ if [ -n "$SECTIONS" ]; then
 else
   cp "$BRIEF" "$TASK_TEXT" || die "could not read brief: $BRIEF"
 fi
-LAT_MS=null
-if [ "$SINGLE_PROFILE" = true ]; then
-  jq -n --slurpfile rules "$RULES" '
+# synthetic_answer <choice> <model label>: an answer no model gave.
+synthetic_answer() {
+  jq -n --slurpfile rules "$RULES" --arg choice "$1" --arg model "$2" '
     ($rules[0].rules | to_entries | map({key: ("rule_" + ((.key + 1) | tostring)), value: 0}) | from_entries) as $p |
-    {model: "none (single profile, no model call)",
-     answers: {rule: {type: "choice", choice: "default", confidence: 1, probabilities: ($p + {default: 1})}}}' \
-    > "$RESP_FILE" || emit_error "could not build the single-profile answer"
+    {model: $model,
+     answers: {rule: {type: "choice", choice: $choice, confidence: 1, probabilities: ($p + {default: 0, ($choice): 1})}}}' \
+    > "$RESP_FILE" || emit_error "could not build the answer"
+}
+LAT_MS=null
+if [ -n "$TABLE_HIT" ]; then
+  LOG_SOURCE=table LOG_RULE=$TABLE_HIT
+  synthetic_answer rule_1 "none (table match, no model call)"
+elif [ "$SINGLE_PROFILE" = true ]; then
+  LOG_SOURCE=single-profile
+  synthetic_answer default "none (single profile, no model call)"
 else
   command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
     REQUEST=$(jq -n --rawfile brief "$TASK_TEXT" --arg project "$PROJECT" --arg model "$DISPATCH_MODEL" \
@@ -551,9 +624,11 @@ else
       BODY=$REQUEST
     fi
     never_send_check
-    if [ "$DISPATCH_PROVIDER" = typesafe ]; then
-      fm_jev_quota_gate "$FM_HOME" "$CONFIG" || emit_error "jev quota guard: Command Code quota under its floor or today's share spent"
+    if [ "$DISPATCH_PROVIDER" = typesafe ] && ! fm_jev_quota_gate "$FM_HOME" "$CONFIG"; then
+      LOG_SOURCE=quota-guard
+      emit_error "jev quota guard: Command Code quota under its floor or today's share spent"
     fi
+    LOG_SOURCE=jev
     T0=$(fm_timing_now_ms)
     if [ -n "$KEY_PRIVATE" ]; then
       HTTP=$(printf '%s' "$BODY" | curl --globoff -sS --max-time "$TIMEOUT" -o "$RESP_FILE" -w '%{http_code}' \
@@ -791,14 +866,15 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
     end
   end') || emit_error "resolution failed"
 
-TEXT=$(jq -r '
+TEXT=$(jq -r --arg source "$LOG_SOURCE" --arg table "$TABLE_HIT" '
   def flat: tostring | gsub("[\t\r\n]"; " ");
   def show($value): ($value // "-") | flat;
   def shell_arg: flat | @sh;
   "dispatch-resolve:",
   "  status: \(.status | flat)",
+  "  source: \($source)\(if $table == "" then "" else " " + ($table | flat) end)",
   "  model: \(show(.model))   latency_ms: \(show(.latency_ms))   tokens: \(show(.tokens.input_tokens))/\(show(.tokens.output_tokens))",
-  "  rule: \(.rule | flat) (\(.rule_when | flat))   confidence: \(.confidence | flat)",
+  "  rule: \(.rule | flat) (\(.rule_when | flat))   confidence: \(if $source == "table" then "- (Jev not called)" else (.confidence | flat) end)",
   "  probabilities: \([.probabilities | to_entries[] | "\(.key | flat)=\(.value | flat)"] | join(" "))",
   (if .fallback then "  fallback: \(.fallback | flat)" else empty end),
   (if .reason then "  reason: \(.reason | flat)" else empty end),
@@ -813,6 +889,10 @@ TEXT=$(jq -r '
   (if .chosen then "  profile: --harness \(.chosen.profile.harness | shell_arg)"
       + (if .chosen.profile.model then " --model \(.chosen.profile.model | shell_arg)" else "" end)
       + (if .chosen.profile.effort then " --effort \(.chosen.profile.effort | shell_arg)" else "" end) else empty end)' <<<"$RESULT") || emit_error "output rendering failed"
+if [ "$LOG_SOURCE" = jev ]; then
+  LOG_RULE=$(jq -r '.rule' <<<"$RESULT")
+  LOG_CONFIDENCE=$(jq -c '.confidence' <<<"$RESULT")
+fi
 STATUS=$(jq -r '.status' <<<"$RESULT") || emit_error "status rendering failed"
 PROFILE=$(jq -c 'if .chosen then .chosen.profile | {harness, model: (.model // null), effort: (.effort // null)} else null end' <<<"$RESULT") \
   || emit_error "profile rendering failed"

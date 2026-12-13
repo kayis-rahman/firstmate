@@ -2484,6 +2484,7 @@ This section is the single owner of the canonical schema and its per-field seman
 | Profile `model` and `effort`; rule `why` | Optional. |
 | Top-level `preferred_provider` | Optional provider-family preference, applied after eligibility checks under `quota-array-dispatch`. |
 | Top-level `shared_quota` | Optional; see "Shared-quota opt-out" below. |
+| Top-level `table` | Optional fixed rule table for the resolver; see "Fixed rule table and outcome log" under "Typed dispatch resolution". |
 
 **Preferred provider**
 
@@ -2599,7 +2600,7 @@ Trailing slashes are removed before appending the path (`/v1/systemone` unless `
 To select a gateway-specific model ID, set `FM_DISPATCH_PROVIDER=typesafe` and `FM_DISPATCH_MODEL` to that ID.
 The selected provider needs a non-empty key from the environment, else `.env`, else, for `typesafe` and `openrouter` only, the credential source the home declares for that provider; `systemone` is the exception, where an absent `FM_DISPATCH_API_KEY` means the request carries no `Authorization` header.
 
-Off means one `dispatch-resolve: off` line on stderr, nothing on stdout, exit 0, and no network call, so firstmate dispatches exactly as it does without the tool.
+Unless an entry in the "Fixed rule table" below matches, off means one `dispatch-resolve: off` line on stderr, nothing on stdout, exit 0, and no network call, so firstmate dispatches exactly as it does without the tool.
 A declared credential source that cannot supply its key is not off; see "Credential source declaration" below.
 This section is the single owner of the tool's operator contract; the script header owns its exact flags and output lines, and "Crew dispatch profiles" above owns the declared top-level, rule, and profile fields it applies.
 
@@ -2651,9 +2652,27 @@ A match stops the request: the resolver behaves exactly as when it is off, print
 A list that is present but not a readable regular file also stops the request the same way rather than sending unchecked text.
 That one diagnostic names the list line number at most and never prints the listed value or the matching text.
 
+**Fixed rule table and outcome log**
+
+An optional top-level `table` array in `config/crew-dispatch.json` holds standing routing rules that need no model.
+It is checked first, in order, and the first match resolves its `use` through the same approval, floor, and quota gates as a rule, with no provider key, never-send check, or model call.
+With no match the model is asked as below and its confidence is printed.
+A rules file with a `table` is validated before the lookup, so a malformed one exits 2 even with no provider key; a file that is not JSON does the same.
+
+```json
+"table": [
+  { "name": "trailer", "match": { "task": "trailer" }, "approval": "captain", "use": { "harness": "claude", "model": "claude-opus-5-5", "effort": "medium" } },
+  { "name": "ironveil", "match": { "project": "ironveil" }, "use": { "harness": "claude", "model": "claude-sonnet-5-5", "effort": "medium" } }
+]
+```
+
+`name` is unique and non-empty; `match` takes `project` (equal to `--project`, ignoring case) and/or `task` (a case-insensitive regex on the task id), and every key present must match; `use`, `approval`, and `floor` mean what they do on a rule.
+Every task-bound resolution and its later spawn are appended to `state/dispatch-outcomes.jsonl`, which `bin/fm-jev-report.sh` summarizes.
+A spawn counts as `no-pick` when the resolution was not `clear`, as `overrode` when it launched a raw command or a harness, model, or effort other than the clear pick, and otherwise as `used`, even with `--dispatch-override`.
+
 **Missing or invalid rules**
 
-An absent rules file, a default-only file, or `rules: []` returns the non-clear reason `no rules to match` without a model or quota request, leaving firstmate's existing routing in control; an existing but unreadable or malformed rules file, including a broken symlink, remains an actionable exit 2 configuration error.
+Without a matching `table` entry, an absent rules file, a default-only file, or `rules: []` returns the non-clear reason `no rules to match` without a model or quota request, leaving firstmate's existing routing in control; an existing but unreadable or malformed rules file, including a broken symlink, remains an actionable exit 2 configuration error.
 
 **Checks performed after the answer**
 
