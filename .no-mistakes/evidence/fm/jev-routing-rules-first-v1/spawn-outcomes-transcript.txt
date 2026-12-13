@@ -1,0 +1,88 @@
+=== used
+$ fm-dispatch-resolve.sh data/lab-used-a1/brief.md --project pebble
+  status: clear
+  source: table pebble-fixes
+  rule: rule_1 (table: pebble-fixes)   confidence: - (Jev not called)
+  profile: --harness 'claude' --model 'claude-sonnet-5-5' --effort 'medium'
+exit=0
+$ fm-spawn.sh lab-used-a1 pebble --scout --harness claude --model claude-sonnet-5-5 --effort medium
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Volumes/NVMeWork/tmp/fm-lab.h3ECye
+model health: free-model-axi returned no readable model snapshot; 'claude-sonnet-5-5' launches unvalidated (run 'free-model-axi sync' to restore it)
+spawned lab-used-a1 harness=claude kind=scout window=primary:fm-lab-used-a1 worktree=/Volumes/Mac NVMe/treehouse/.treehouse/pebble-494d27/1/pebble
+exit=0
+
+=== mismatch without reason is refused
+$ fm-dispatch-resolve.sh data/lab-over-a2/brief.md --project pebble
+  status: clear
+  source: table pebble-fixes
+  rule: rule_1 (table: pebble-fixes)   confidence: - (Jev not called)
+  profile: --harness 'claude' --model 'claude-sonnet-5-5' --effort 'medium'
+exit=0
+$ fm-spawn.sh lab-over-a2 pebble --scout --harness claude --model claude-opus-5-5 --effort medium
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+error: launch flags do not match the clear dispatch selection --harness claude --model claude-sonnet-5-5 --effort medium recorded in /Volumes/NVMeWork/tmp/fm-lab.h3ECye/data/lab-over-a2/dispatch-resolution.json; pass those flags with no raw launch command, or record this task's override with --dispatch-override <reason>
+exit=1
+
+=== mismatch with reason = overrode
+$ fm-spawn.sh lab-over-a2 pebble --scout --harness claude --model claude-opus-5-5 --effort medium --dispatch-override account out of quota
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Volumes/NVMeWork/tmp/fm-lab.h3ECye
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+model health: free-model-axi returned no readable model snapshot; 'claude-opus-5-5' launches unvalidated (run 'free-model-axi sync' to restore it)
+spawned lab-over-a2 harness=claude kind=scout window=primary:fm-lab-over-a2 worktree=/Volumes/Mac NVMe/treehouse/.treehouse/pebble-494d27/2/pebble
+exit=0
+
+=== matching launch carrying a shared override reason = used
+$ fm-dispatch-resolve.sh data/lab-same-a3/brief.md --project pebble
+  status: clear
+  source: table pebble-fixes
+  rule: rule_1 (table: pebble-fixes)   confidence: - (Jev not called)
+  profile: --harness 'claude' --model 'claude-sonnet-5-5' --effort 'medium'
+exit=0
+$ fm-spawn.sh lab-same-a3 pebble --scout --harness claude --model claude-sonnet-5-5 --effort medium --dispatch-override shared batch reason
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Volumes/NVMeWork/tmp/fm-lab.h3ECye
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+model health: free-model-axi returned no readable model snapshot; 'claude-sonnet-5-5' launches unvalidated (run 'free-model-axi sync' to restore it)
+spawned lab-same-a3 harness=claude kind=scout window=primary:fm-lab-same-a3 worktree=/Volumes/Mac NVMe/treehouse/.treehouse/pebble-494d27/3/pebble
+exit=0
+
+=== no clear pick (captain approval) = no-pick
+$ fm-dispatch-resolve.sh data/lab-trailer-a4/brief.md --project other
+  status: escalate
+  source: table trailer
+  rule: rule_1 (table: trailer)   confidence: - (Jev not called)
+  reason: rule requires the captain's explicit approval before dispatch
+exit=0
+$ fm-spawn.sh lab-trailer-a4 pebble --scout --harness claude --model claude-opus-5-5 --effort medium --dispatch-override captain approved
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Volumes/NVMeWork/tmp/fm-lab.h3ECye
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+model health: free-model-axi returned no readable model snapshot; 'claude-opus-5-5' launches unvalidated (run 'free-model-axi sync' to restore it)
+spawned lab-trailer-a4 harness=claude kind=scout window=primary:fm-lab-trailer-a4 worktree=/Volumes/Mac NVMe/treehouse/.treehouse/pebble-494d27/4/pebble
+exit=0
+
+=== resolution missing is refused
+$ fm-spawn.sh lab-miss-a5 pebble --scout --harness claude --model claude-sonnet-5-5 --effort medium
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /Volumes/NVMeWork/tmp/fm-lab.h3ECye
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+error: config/crew-dispatch.json is active and task lab-miss-a5 has no recorded dispatch resolution; run bin/fm-dispatch-resolve.sh /Volumes/NVMeWork/tmp/fm-lab.h3ECye/data/lab-miss-a5/brief.md --project <name> first
+exit=1
+
+=== log
+{"ts":1797160869,"event":"resolve","task":"lab-used-a1","source":"table","rule":"pebble-fixes","status":"clear","pick":{"harness":"claude","model":"claude-sonnet-5-5","effort":"medium"},"confidence":null}
+{"ts":1797160895,"event":"spawn","task":"lab-used-a1","outcome":"used","reason":null,"spawned":{"harness":"claude","model":"claude-sonnet-5-5","effort":"medium"}}
+{"ts":1797160896,"event":"resolve","task":"lab-over-a2","source":"table","rule":"pebble-fixes","status":"clear","pick":{"harness":"claude","model":"claude-sonnet-5-5","effort":"medium"},"confidence":null}
+{"ts":1797160912,"event":"spawn","task":"lab-over-a2","outcome":"overrode","reason":"account out of quota","spawned":{"harness":"claude","model":"claude-opus-5-5","effort":"medium"}}
+{"ts":1797160912,"event":"resolve","task":"lab-same-a3","source":"table","rule":"pebble-fixes","status":"clear","pick":{"harness":"claude","model":"claude-sonnet-5-5","effort":"medium"},"confidence":null}
+{"ts":1797160926,"event":"spawn","task":"lab-same-a3","outcome":"used","reason":"shared batch reason","spawned":{"harness":"claude","model":"claude-sonnet-5-5","effort":"medium"}}
+{"ts":1797160927,"event":"resolve","task":"lab-trailer-a4","source":"table","rule":"trailer","status":"escalate","pick":null,"confidence":null}
+{"ts":1797160937,"event":"spawn","task":"lab-trailer-a4","outcome":"no-pick","reason":"captain approved","spawned":{"harness":"claude","model":"claude-opus-5-5","effort":"medium"}}
+$ fm-jev-report.sh
+jev-monitoring mode: off
+watch log: /Volumes/NVMeWork/tmp/fm-lab.h3ECye/state/jev-watch.jsonl (empty or absent)
+quota guard: no state recorded yet
+dispatch outcomes: 4 (decided by: table 4; no-pick 1, overrode 1, used 2)
+  [lab-used-a1] table pebble-fixes confidence=- pick=claude/claude-sonnet-5-5 -> used
+  [lab-over-a2] table pebble-fixes confidence=- pick=claude/claude-sonnet-5-5 -> overrode: account out of quota
+  [lab-same-a3] table pebble-fixes confidence=- pick=claude/claude-sonnet-5-5 -> used: shared batch reason
+  [lab-trailer-a4] table trailer confidence=- pick=escalate -> no-pick: captain approved

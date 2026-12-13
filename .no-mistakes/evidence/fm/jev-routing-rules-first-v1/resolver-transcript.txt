@@ -1,0 +1,173 @@
+=== S1 table rules decide first, Jev configured but never called
+$ fm-dispatch-resolve.sh data/trailer-v1/brief.md --project pebble   [TYPESAFE_API_KEY=synthetic-key TYPESAFE_BASE=http://127.0.0.1:63964]
+dispatch-resolve:
+  status: escalate
+  source: table trailer
+  model: none (table match, no model call)   latency_ms: -   tokens: -/-
+  rule: rule_1 (table: trailer)   confidence: - (Jev not called)
+  probabilities: rule_1=1 default=0
+  reason: rule requires the captain's explicit approval before dispatch
+  candidate: claude:claude-opus-5-5  provider=claude  scope=all_models  remaining=79%  spendPriority=0.5  runway=through_reset  -> eligible
+exit=0   jev-requests-so-far=0
+
+$ fm-dispatch-resolve.sh data/fixes-v1/brief.md --project IronVeil   [TYPESAFE_API_KEY=synthetic-key TYPESAFE_BASE=http://127.0.0.1:63964]
+dispatch-resolve:
+  status: clear
+  source: table ironveil
+  model: none (table match, no model call)   latency_ms: -   tokens: -/-
+  rule: rule_1 (table: ironveil)   confidence: - (Jev not called)
+  probabilities: rule_1=1 default=0
+  note: rule matched
+  candidate: claude:claude-sonnet-5-5  provider=claude  scope=all_models  remaining=79%  spendPriority=0.5  runway=through_reset  -> eligible
+  profile: --harness 'claude' --model 'claude-sonnet-5-5' --effort 'medium'
+exit=0   jev-requests-so-far=0
+
+=== S2 table rule with no provider key at all
+$ fm-dispatch-resolve.sh data/fixes-v2/brief.md --project ironveil   [no provider key]
+dispatch-resolve:
+  status: clear
+  source: table ironveil
+  model: none (table match, no model call)   latency_ms: -   tokens: -/-
+  rule: rule_1 (table: ironveil)   confidence: - (Jev not called)
+  probabilities: rule_1=1 default=0
+  note: rule matched
+  candidate: claude:claude-sonnet-5-5  provider=claude  scope=all_models  remaining=79%  spendPriority=0.5  runway=through_reset  -> eligible
+  profile: --harness 'claude' --model 'claude-sonnet-5-5' --effort 'medium'
+exit=0   jev-requests-so-far=0
+
+=== S3 no table entry fits: Jev advises, confidence shown
+$ fm-dispatch-resolve.sh data/pager-v1/brief.md --project pebble   [TYPESAFE_API_KEY=synthetic-key TYPESAFE_BASE=http://127.0.0.1:63964]
+jev-quota-guard: ok: 5-hour 90% left, weekly 80% left, today used 0% of 4.2%
+dispatch-resolve:
+  status: clear
+  source: jev
+  model: jev-local-emulator   latency_ms: 0   tokens: 100/5
+  rule: rule_1 (A simple bug fix with a stated root cause.)   confidence: 0.87
+  probabilities: rule_1=0.87 default=0.13
+  note: rule matched
+  candidate: claude:claude-haiku-5-5  provider=claude  scope=all_models  remaining=79%  spendPriority=0.5  runway=through_reset  -> eligible
+  profile: --harness 'claude' --model 'claude-haiku-5-5' --effort 'low'
+exit=0   jev-requests-so-far=1
+
+=== S4 table rule pointing at an account that is out of quota
+$ fm-dispatch-resolve.sh data/codexjob-ok/brief.md --project pebble   [TYPESAFE_API_KEY=synthetic-key TYPESAFE_BASE=http://127.0.0.1:63964]
+dispatch-resolve:
+  status: clear
+  source: table codexwork
+  model: none (table match, no model call)   latency_ms: -   tokens: -/-
+  rule: rule_1 (table: codexwork)   confidence: - (Jev not called)
+  probabilities: rule_1=1 default=0
+  note: rule matched
+  candidate: codex:gpt-5  provider=codex  scope=all_models  remaining=40%  spendPriority=0.5  runway=through_reset  -> eligible
+  profile: --harness 'codex' --model 'gpt-5' --effort 'high'
+exit=0   jev-requests-so-far=1
+
+$ fm-dispatch-resolve.sh data/codexjob-empty/brief.md --project pebble   [TYPESAFE_API_KEY=synthetic-key TYPESAFE_BASE=http://127.0.0.1:63964 SYN_CODEX=0]
+dispatch-resolve:
+  status: escalate
+  source: table codexwork
+  model: none (table match, no model call)   latency_ms: -   tokens: -/-
+  rule: rule_1 (table: codexwork)   confidence: - (Jev not called)
+  probabilities: rule_1=1 default=0
+  reason: no rankable eligible candidate
+  note: rule matched
+  candidate: codex:gpt-5  provider=codex  scope=all_models  remaining=0%  spendPriority=-  runway=through_reset  -> not eligible: 0% remaining at all_models
+exit=0   jev-requests-so-far=1
+
+=== S6 quota guard refuses the Jev call
+$ fm-dispatch-resolve.sh data/pager-low/brief.md --project pebble   [TYPESAFE_API_KEY=synthetic-key TYPESAFE_BASE=http://127.0.0.1:63964 SYN_CC_5H=3 FM_JEV_NOW_OVERRIDE=1900000000]
+jev-quota-guard: five_hour_low: 5-hour window 3% left, floor 20%
+dispatch-resolve: error (jev quota guard: Command Code quota under its floor or today's share spent)
+dispatch-resolve:
+  status: error
+  reason: jev quota guard: Command Code quota under its floor or today's share spent
+exit=0   jev-requests-so-far=1
+
+{"task":"pager-low","status":"error","profile":null}
+--- table rule still works while the guard refuses
+$ fm-dispatch-resolve.sh data/fixes-low/brief.md --project ironveil   [TYPESAFE_API_KEY=synthetic-key TYPESAFE_BASE=http://127.0.0.1:63964 SYN_CC_5H=3 FM_JEV_NOW_OVERRIDE=1900000000]
+dispatch-resolve:
+  status: clear
+  source: table ironveil
+  model: none (table match, no model call)   latency_ms: -   tokens: -/-
+  rule: rule_1 (table: ironveil)   confidence: - (Jev not called)
+  probabilities: rule_1=1 default=0
+  note: rule matched
+  candidate: claude:claude-sonnet-5-5  provider=claude  scope=all_models  remaining=79%  spendPriority=0.5  runway=through_reset  -> eligible
+  profile: --harness 'claude' --model 'claude-sonnet-5-5' --effort 'medium'
+exit=0   jev-requests-so-far=1
+
+=== never-send match: nothing sent, not labelled jev
+$ fm-dispatch-resolve.sh data/pager-secret/brief.md --project pebble   [TYPESAFE_API_KEY=synthetic-key TYPESAFE_BASE=http://127.0.0.1:63964]
+dispatch-resolve: off (brief text matches /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/config/dispatch-never-send line 1; nothing sent)
+exit=0   jev-requests-so-far=1
+
+=== keyless, no table match: resolver off
+$ fm-dispatch-resolve.sh data/pager-off/brief.md --project pebble   [no provider key]
+dispatch-resolve: off (TYPESAFE_API_KEY absent from the environment and /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/.env)
+exit=0   jev-requests-so-far=1
+
+=== S7 single outcome log + report
+{"ts":1797160821,"event":"resolve","task":"trailer-v1","source":"table","rule":"trailer","status":"escalate","pick":null,"confidence":null}
+{"ts":1797160822,"event":"resolve","task":"fixes-v1","source":"table","rule":"ironveil","status":"clear","pick":{"harness":"claude","model":"claude-sonnet-5-5","effort":"medium"},"confidence":null}
+{"ts":1797160822,"event":"resolve","task":"fixes-v2","source":"table","rule":"ironveil","status":"clear","pick":{"harness":"claude","model":"claude-sonnet-5-5","effort":"medium"},"confidence":null}
+{"ts":1797160822,"event":"resolve","task":"pager-v1","source":"jev","rule":"rule_1","status":"clear","pick":{"harness":"claude","model":"claude-haiku-5-5","effort":"low"},"confidence":0.87}
+{"ts":1797160823,"event":"resolve","task":"codexjob-ok","source":"table","rule":"codexwork","status":"clear","pick":{"harness":"codex","model":"gpt-5","effort":"high"},"confidence":null}
+{"ts":1797160823,"event":"resolve","task":"codexjob-empty","source":"table","rule":"codexwork","status":"escalate","pick":null,"confidence":null}
+{"ts":1797160823,"event":"resolve","task":"pager-low","source":"quota-guard","rule":null,"status":"error","pick":null,"confidence":null}
+{"ts":1797160824,"event":"resolve","task":"fixes-low","source":"table","rule":"ironveil","status":"clear","pick":{"harness":"claude","model":"claude-sonnet-5-5","effort":"medium"},"confidence":null}
+{"ts":1797160824,"event":"resolve","task":"pager-secret","source":"none","rule":null,"status":"off","pick":null,"confidence":null}
+{"ts":1797160824,"event":"resolve","task":"pager-off","source":"none","rule":null,"status":"off","pick":null,"confidence":null}
+$ fm-jev-report.sh
+jev-monitoring mode: off
+watch log: /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/state/jev-watch.jsonl (empty or absent)
+quota guard: five_hour_low (5-hour window 3% left, floor 20%)
+  2026-12-13T11:20:22Z  -> ok: 5-hour 90% left, weekly 80% left, today used 0% of 4.2%
+  2030-03-17T17:46:40Z ok -> five_hour_low: 5-hour window 3% left, floor 20%
+dispatch outcomes: 10 (decided by: jev 1, none 2, quota-guard 1, table 6; not spawned 10)
+  [trailer-v1] table trailer confidence=- pick=escalate -> not spawned
+  [fixes-v1] table ironveil confidence=- pick=claude/claude-sonnet-5-5 -> not spawned
+  [fixes-v2] table ironveil confidence=- pick=claude/claude-sonnet-5-5 -> not spawned
+  [pager-v1] jev rule_1 confidence=0.87 pick=claude/claude-haiku-5-5 -> not spawned
+  [codexjob-ok] table codexwork confidence=- pick=codex/gpt-5 -> not spawned
+  [codexjob-empty] table codexwork confidence=- pick=escalate -> not spawned
+  [pager-low] quota-guard - confidence=- pick=error -> not spawned
+  [fixes-low] table ironveil confidence=- pick=claude/claude-sonnet-5-5 -> not spawned
+  [pager-secret] none - confidence=- pick=off -> not spawned
+  [pager-off] none - confidence=- pick=off -> not spawned
+=== S5 malformed tables fail loudly with no provider key
+rules: {"table":[{"name":"a","match":{"task":"("},"use":{"harness":"claude"}},{"name":"b","match":{"task":"bad"},"approval":"captain","use":{"harness":"claude"}}]}
+$ fm-dispatch-resolve.sh data/bad-v1/brief.md --project pebble   [no provider key]
+error: malformed rules file: /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/config/crew-dispatch.json - table match.task must be a valid regex
+exit=2   jev-requests-so-far=1
+
+rules: {"table":{"name":"a"}}
+$ fm-dispatch-resolve.sh data/bad-v1/brief.md --project pebble   [no provider key]
+error: malformed rules file: /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/config/crew-dispatch.json - table must be an array
+exit=2   jev-requests-so-far=1
+
+rules: {"table":["x"]}
+$ fm-dispatch-resolve.sh data/bad-v1/brief.md --project pebble   [no provider key]
+error: malformed rules file: /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/config/crew-dispatch.json - each table entry needs a non-empty name
+exit=2   jev-requests-so-far=1
+
+rules: {"table":[{"name":"a","match":{"project":5},"use":{"harness":"claude"}}]}
+$ fm-dispatch-resolve.sh data/bad-v1/brief.md --project pebble   [no provider key]
+error: malformed rules file: /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/config/crew-dispatch.json - each table entry match needs non-empty project and/or task strings
+exit=2   jev-requests-so-far=1
+
+rules: {"table":[{"name":"a","match":{},"use":{"harness":"claude"}}]}
+$ fm-dispatch-resolve.sh data/bad-v1/brief.md --project pebble   [no provider key]
+error: malformed rules file: /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/config/crew-dispatch.json - each table entry match needs non-empty project and/or task strings
+exit=2   jev-requests-so-far=1
+
+rules: {"table":[{"name":"a","match":{"task":"bad"},"use":{"harness":"nope"}}]}
+$ fm-dispatch-resolve.sh data/bad-v1/brief.md --project pebble   [no provider key]
+error: malformed rules file: /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/config/crew-dispatch.json - each use profile must name a verified harness
+exit=2   jev-requests-so-far=1
+
+rules: {"table":[
+$ fm-dispatch-resolve.sh data/bad-v1/brief.md --project pebble   [no provider key]
+error: malformed rules file: /Volumes/NVMeWork/tmp//fm-lab.5g1nA3/config/crew-dispatch.json (not JSON)
+exit=2   jev-requests-so-far=1
+
