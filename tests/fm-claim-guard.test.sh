@@ -86,6 +86,14 @@ blocked "Merge $URL?" "not reviewed"
 allowed "Merge $URL?"
 pass "a merge offer needs reviewed screenshots naming the head"
 
+for bad in "$URL/" "$URL/files" 7 '#7'; do
+  out=$("$GUARD" reviewed "$bad" --head "$HEAD1" 2>&1) && fail "reviewed accepted $bad"
+  assert_contains "$out" "not a pull request URL" "reviewed gave no URL refusal for $bad"
+  out=$("$GUARD" not-visual "$bad" --head "$HEAD1" "test-only change" 2>&1) && fail "not-visual accepted $bad"
+  assert_contains "$out" "not a pull request URL" "not-visual gave no URL refusal for $bad"
+done
+pass "a screenshot record needs an exact PR URL"
+
 printf 'Screenshots: 1111111\n![a](https://example.test/b.png)\n' >"$FAKE/body"
 "$GUARD" proof "$URL" >/dev/null
 OTHER=https://github.com/acme/app/pull/8

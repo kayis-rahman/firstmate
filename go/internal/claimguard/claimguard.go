@@ -364,6 +364,9 @@ func staleWhy(head string) string {
 // Reviewed records the screenshot verdict for head, which must still be the
 // pull request's head. A non-empty notVisual records that none are needed.
 func (e Env) Reviewed(url, head, notVisual string) error {
+	if urlRe.FindString(url) != url {
+		return fmt.Errorf("not a pull request URL: %s", url)
+	}
 	if len(head) < 7 {
 		return fmt.Errorf("--head needs at least 7 characters of the reviewed commit")
 	}
