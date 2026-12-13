@@ -569,7 +569,9 @@ TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
 assert_equals 'https://api.typesafe.ai/dotenv/decide' "$(grep -E '^https?://' "$LOG/argv")" ".env supplies the TypeSafe path"
 reset_log
 FM_JEV_QUOTA_GUARD_BIN=/usr/bin/false TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
-assert_contains "$out" '  status: error' "a quota guard refusal resolves like an unavailable Jev"
+assert_contains "$out" '  source: quota-guard' "a quota guard refusal falls back without Jev"
+assert_contains "$out" '  status: clear' "a quota guard refusal resolves the default"
+assert_contains "$out" "  profile: --harness 'cursor'" "a quota guard refusal picks from the default profiles"
 assert_contains "$out" 'jev quota guard' "a quota guard refusal names itself"
 [ ! -s "$LOG/argv" ] || fail "a quota guard refusal still reached curl"
 reset_log
@@ -2207,5 +2209,45 @@ for variant in single-approval single-two; do
 done
 pass "an approval rule or a differing profile keeps the model call"
 cp "$BASE_RULES" "$RULES"
+
+# --- fixed rule table and outcome log -------------------------------------------
+jq '.table = [
+  {name: "trailer", match: {task: "trailer"}, approval: "captain", use: {harness: "claude", model: "opus"}},
+  {name: "pager project", match: {project: "Pager"}, use: {harness: "claude", model: "sonnet", effort: "medium"}}]' \
+  "$BASE_RULES" > "$RULES"
+mkdir -p "$HOME_DIR/data/table-hit" "$HOME_DIR/data/table-miss" "$HOME_DIR/data/pager-trailer"
+for id in table-hit table-miss pager-trailer; do cp "$BRIEF" "$HOME_DIR/data/$id/brief.md"; done
+OUTCOMES="$HOME_DIR/state/dispatch-outcomes.jsonl"
+rm -rf "$HOME_DIR/state"
+reset_log
+run code out err "$HOME_DIR/data/table-hit/brief.md" --project pager
+assert_contains "$out" '  source: table pager project' "a table match names its entry with no key at all"
+assert_contains "$out" "  profile: --harness 'claude' --model 'sonnet' --effort 'medium'" "a table match resolves the entry's profile"
+assert_contains "$out" 'confidence: - (Jev not called)' "a table match claims no model confidence"
+[ ! -s "$LOG/argv" ] || fail "a table match still called the model"
+reset_log
+TYPESAFE_API_KEY=$KEY run code out err "$HOME_DIR/data/pager-trailer/brief.md" --project pager
+assert_contains "$out" '  status: escalate' "the first matching entry wins and keeps its approval gate"
+[ ! -s "$LOG/argv" ] || fail "a table match with a key still called the model"
+reset_log
+write_response "$RESPONSE" rule_4 0.96
+TYPESAFE_API_KEY=$KEY run code out err "$HOME_DIR/data/table-miss/brief.md" --project other
+assert_contains "$out" '  source: jev' "no table match asks Jev"
+assert_contains "$out" 'confidence: 0.96' "Jev's confidence is printed"
+[ -s "$LOG/argv" ] || fail "no table match did not call the model"
+assert_equals $'table-hit table pager project clear sonnet null\npager-trailer table trailer escalate - null\ntable-miss jev rule_4 clear cursor-grok-4.6-medium 0.96' \
+  "$(jq -r '"\(.task) \(.source) \(.rule) \(.status) \(.pick.model // "-") \(.confidence)"' "$OUTCOMES")" \
+  "one outcome line per resolution"
+printf '%s\n' '{"ts":1,"event":"spawn","task":"table-hit","outcome":"used","reason":null}' \
+  '{"ts":2,"event":"spawn","task":"table-miss","outcome":"overrode","reason":"captain said opus"}' >> "$OUTCOMES"
+report=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-jev-report.sh")
+assert_contains "$report" 'decided by: jev 1, table 2; not spawned 1, overrode 1, used 1' "the report counts outcomes"
+assert_contains "$report" 'captain said opus' "the report shows an override reason"
+jq '.table[0].match = {task: "("}' "$RULES" > "$RULES.tmp" && mv "$RULES.tmp" "$RULES"
+TYPESAFE_API_KEY=$KEY run code out err "$HOME_DIR/data/table-miss/brief.md" --project other
+assert_equals 2 "$code" "a bad table regex is a configuration error"
+assert_contains "$err" 'valid regex' "the regex error is named"
+cp "$BASE_RULES" "$RULES"
+pass "fixed rule table and outcome log"
 
 printf '# all fm-dispatch-resolve tests passed\n'

@@ -5,6 +5,9 @@
 # line Jev labeled routine that firstmate's own rules surfaced (needs-firstmate).
 # Also prints the Command Code quota guard's current state and its last state
 # changes from state/jev-quota-guard.json and state/jev-quota-guard.log.
+# Also summarizes dispatch resolutions from state/dispatch-outcomes.jsonl
+# (bin/fm-dispatch-resolve.sh owns its format): how each was decided, whether
+# the spawn used or overrode the pick, and the last 10.
 #
 # Usage:
 #   fm-jev-report.sh [--json]
@@ -46,20 +49,43 @@ guard_text() {
     (.changes[] | "  \(.ts | todate) \(.from // "start") -> \(.to): \(.detail)")'
 }
 
+# Dispatch outcomes: each spawn line settles the latest resolution of its task.
+DISPATCH='null'
+if [ -s "$STATE/dispatch-outcomes.jsonl" ]; then
+  DISPATCH=$(jq -sc '
+    reduce .[] as $e ({}; if $e.event == "resolve" then .[$e.task] += [$e]
+      elif (.[$e.task] | length) > 0 then .[$e.task][-1] += {outcome: $e.outcome, reason: $e.reason}
+      else . end)
+    | [.[][]] | sort_by(.ts) | map(.outcome //= "not spawned")
+    | {total: length,
+       sources: (group_by(.source) | map({key: .[0].source, value: length}) | from_entries),
+       outcomes: (group_by(.outcome) | map({key: .[0].outcome, value: length}) | from_entries),
+       recent: .[-10:]}' "$STATE/dispatch-outcomes.jsonl" 2>/dev/null) || DISPATCH='null'
+fi
+dispatch_text() {
+  [ "$DISPATCH" != null ] || { printf 'dispatch outcomes: none recorded yet\n'; return 0; }
+  printf '%s\n' "$DISPATCH" | jq -r '
+    def counts: to_entries | map("\(.key) \(.value)") | join(", ");
+    "dispatch outcomes: \(.total) (decided by: \(.sources | counts); \(.outcomes | counts))",
+    (.recent[] | "  [\(.task)] \(.source) \(.rule // "-") confidence=\(.confidence // "-") pick=\(if .pick then "\(.pick.harness)/\(.pick.model // "default")" else .status end) -> \(.outcome)\(if .reason then ": \(.reason)" else "" end)")'
+}
+
 if [ ! -s "$LOG" ]; then
   if [ "$AS_JSON" -eq 1 ]; then
-    jq -cn --arg mode "$MODE" --argjson guard "$GUARD" '{mode: $mode, total: 0, jev_counts: {}, local_counts: {}, missed_candidates: [], quota_guard: $guard}'
+    jq -cn --arg mode "$MODE" --argjson guard "$GUARD" --argjson dispatch "$DISPATCH" '{mode: $mode, total: 0, jev_counts: {}, local_counts: {}, missed_candidates: [], quota_guard: $guard, dispatch: $dispatch}'
   else
     printf 'jev-monitoring mode: %s\n' "$MODE"
     printf 'watch log: %s (empty or absent)\n' "$LOG"
     guard_text
+    dispatch_text
   fi
   exit 0
 fi
 
-SUMMARY=$(jq -s --arg mode "$MODE" --argjson guard "$GUARD" '
+SUMMARY=$(jq -s --arg mode "$MODE" --argjson guard "$GUARD" --argjson dispatch "$DISPATCH" '
   {
     mode: $mode,
+    dispatch: $dispatch,
     quota_guard: $guard,
     total: length,
     jev_counts: (group_by(.jev_label) | map({key: .[0].jev_label, value: length}) | from_entries),
@@ -82,4 +108,5 @@ else
     (.missed_candidates[] | "  - [\(.task)] (conf=\(.confidence), lat=\(.latency_ms)ms) \(.status_line)")
   '
   guard_text
+  dispatch_text
 fi

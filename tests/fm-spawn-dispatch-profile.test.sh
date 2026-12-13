@@ -544,6 +544,9 @@ test_recorded_dispatch_selection_allows_recorded_override() {
   expect_code 0 "$status" "a recorded task override should permit a different launch: $out"
   assert_contains "$out" "spawned $id harness=codex" "spawn did not report the overridden Codex launch"
   assert_grep 'dispatch_override=authorized account test' "$HOME_DIR/state/$id.meta" "task record omitted the override reason"
+  assert_equals 'overrode authorized account test codex' \
+    "$(jq -r 'select(.event == "spawn") | "\(.outcome) \(.reason) \(.spawned.harness)"' "$HOME_DIR/state/dispatch-outcomes.jsonl")" \
+    "the outcome log omitted the override"
   pass "a task override with its reason permits a different launch and is recorded"
 }
 

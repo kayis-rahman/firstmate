@@ -9067,4 +9067,14 @@ SPAWN_ACCOUNT=
 if [ "$BACKEND" = rex ] && [ "$HARNESS" = claude ] && rex_claude_resume_enabled; then
   record_claude_session_id "$T" "$WT" "$STATE/$ID.meta" || true
 fi
+# Dispatch outcome: whether this spawn used the resolver's pick
+# (bin/fm-dispatch-resolve.sh owns the log; bin/fm-jev-report.sh reads it).
+if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ] && [ -f "$CONFIG/crew-dispatch.json" ]; then
+  jq -cn --arg task "$ID" --arg reason "$DISPATCH_OVERRIDE" --arg status "${dispatch_status:-}" \
+    --arg harness "$HARNESS" --arg model "${MODEL:-}" --arg effort "${EFFORT:-}" \
+    '{ts: (now | floor), event: "spawn", task: $task,
+      outcome: (if $reason != "" then "overrode" elif $status == "clear" then "used" else "no-pick" end),
+      reason: (if $reason == "" then null else $reason end), spawned: {harness: $harness, model: $model, effort: $effort}}' \
+    >> "$STATE/dispatch-outcomes.jsonl" 2>/dev/null || echo "warning: could not append $STATE/dispatch-outcomes.jsonl" >&2
+fi
 echo "spawned $ID harness=$HARNESS kind=$KIND$SPAWN_DELIVERY window=$META_WINDOW worktree=$WT$SPAWN_ACCOUNT"

@@ -2651,6 +2651,22 @@ A match stops the request: the resolver behaves exactly as when it is off, print
 A list that is present but not a readable regular file also stops the request the same way rather than sending unchecked text.
 That one diagnostic names the list line number at most and never prints the listed value or the matching text.
 
+**Fixed rule table and outcome log**
+
+An optional top-level `table` array in `config/crew-dispatch.json` holds standing routing rules that need no model.
+It is checked first, in order, and the first match resolves its `use` through the same approval, floor, and quota gates as a rule, with no provider key, never-send check, or model call.
+With no match the model is asked as below and its confidence is printed; a Jev quota-guard refusal resolves the `default` profiles instead.
+
+```json
+"table": [
+  { "name": "trailer", "match": { "task": "trailer" }, "approval": "captain", "use": { "harness": "claude", "model": "claude-opus-5-5", "effort": "medium" } },
+  { "name": "ironveil", "match": { "project": "ironveil" }, "use": { "harness": "claude", "model": "claude-sonnet-5-5", "effort": "medium" } }
+]
+```
+
+`name` is unique and non-empty; `match` takes `project` (equal to `--project`, ignoring case) and/or `task` (a case-insensitive regex on the task id), and every key present must match; `use`, `approval`, and `floor` mean what they do on a rule.
+Every task-bound resolution and its later spawn are appended to `state/dispatch-outcomes.jsonl`, which `bin/fm-jev-report.sh` summarizes; a spawn with `--dispatch-override` counts as an override.
+
 **Missing or invalid rules**
 
 An absent rules file, a default-only file, or `rules: []` returns the non-clear reason `no rules to match` without a model or quota request, leaving firstmate's existing routing in control; an existing but unreadable or malformed rules file, including a broken symlink, remains an actionable exit 2 configuration error.
@@ -4285,7 +4301,7 @@ Absent means `off`, and any other value behaves as `off` with one notice.
 Jev runs on the Command Code subscription, so `go/cmd/fm-jev-quota-guard` (built into `bin/go-pilot/jev-quota-guard` by `bin/fm-go-pilot-build.sh`) gates every Jev call: `bin/fm-decision-api.sh --mode jev`, which the monitoring paths use, and the TypeSafe path of `bin/fm-dispatch-resolve.sh`.
 It reads the Command Code `five_hour` and `weekly` windows from `quota-axi` (cached in `state/jev-quota-cache.json`) and refuses a call when either window has less than the floor left, or when today's share of the weekly allowance is spent.
 Today's share is the weekly percent remaining at the start of the local day divided by the days left in the weekly window (7 when `quota-axi` omits the reset time); a weekly reset starts a fresh baseline.
-A refusal behaves exactly like Jev being unavailable (`bin/fm-decision-api.sh` exits 1, the resolver reports `error`), so no wake or dispatch blocks.
+A refusal never blocks a wake or dispatch: `bin/fm-decision-api.sh` exits 1 as when Jev is unavailable, and the resolver resolves the `default` profiles without calling it.
 Unknown quota (`quota-axi` missing or failing) or a missing guard binary keeps today's behavior and warns on stderr once per state change.
 
 The optional local, gitignored `config/jev-quota-guard` holds `key=value` lines; every key is optional and a bad value keeps its default:
