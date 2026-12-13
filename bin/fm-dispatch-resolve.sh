@@ -593,7 +593,6 @@ elif [ "$SINGLE_PROFILE" = true ]; then
   LOG_SOURCE=single-profile
   synthetic_answer default "none (single profile, no model call)"
 else
-  LOG_SOURCE=jev
   command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
     REQUEST=$(jq -n --rawfile brief "$TASK_TEXT" --arg project "$PROJECT" --arg model "$DISPATCH_MODEL" \
       --arg none_criterion "$DEFAULT_WHEN" --slurpfile rules "$RULES" '
@@ -629,6 +628,7 @@ else
       LOG_SOURCE=quota-guard
       emit_error "jev quota guard: Command Code quota under its floor or today's share spent"
     fi
+    LOG_SOURCE=jev
     T0=$(fm_timing_now_ms)
     if [ -n "$KEY_PRIVATE" ]; then
       HTTP=$(printf '%s' "$BODY" | curl --globoff -sS --max-time "$TIMEOUT" -o "$RESP_FILE" -w '%{http_code}' \

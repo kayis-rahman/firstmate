@@ -2242,6 +2242,15 @@ FM_JEV_QUOTA_GUARD_BIN=/usr/bin/false TYPESAFE_API_KEY=$KEY run code out err "$H
 assert_equals 'quota-guard error null' "$(tail -n 1 "$OUTCOMES" | jq -r '"\(.source) \(.status) \(.pick)"')" \
   "a quota guard refusal is logged without a pick"
 sed -i.bak '$d' "$OUTCOMES"
+mkdir -p "$HOME_DIR/config"
+printf '%s\n' 'other' > "$HOME_DIR/config/dispatch-never-send"
+reset_log
+TYPESAFE_API_KEY=$KEY run code out err "$HOME_DIR/data/table-miss/brief.md" --project other
+[ ! -s "$LOG/argv" ] || fail "a never-send block still called the model"
+assert_equals 'none off' "$(tail -n 1 "$OUTCOMES" | jq -r '"\(.source) \(.status)"')" \
+  "a never-send block is not logged as decided by Jev"
+rm -f "$HOME_DIR/config/dispatch-never-send"
+sed -i.bak '$d' "$OUTCOMES"
 printf '%s\n' '{"ts":1,"event":"spawn","task":"table-hit","outcome":"used","reason":null}' \
   '{"ts":2,"event":"spawn","task":"table-miss","outcome":"overrode","reason":"captain said opus"}' >> "$OUTCOMES"
 report=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-jev-report.sh")
