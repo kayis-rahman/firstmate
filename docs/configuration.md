@@ -1631,6 +1631,7 @@ The skill text owns the marker spelling, the tick order, and the reinforcement r
 ## Claim guards
 
 A Claude primary's Stop hook, `bin/fm-claim-guard.sh stop-hook`, blocks a final message that names a pull request with no fresh live read, or that offers a merge of a user-visible change whose screenshots were not reviewed at its current head.
+Only a sentence that ends in `?`, says `merge`, and names the pull request by URL or `#number` counts as a merge offer.
 `bin/fm-claim-guard.sh`'s header and `--help` own the commands, the freshness window, and the hook's scope.
 It covers the Claude primary only; other primary harnesses have no such block.
 

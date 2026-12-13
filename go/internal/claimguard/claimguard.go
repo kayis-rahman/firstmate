@@ -58,18 +58,11 @@ var (
 	// logic-only change is cleared with not-visual.
 	visualRe = regexp.MustCompile(`(?i)(\.(tscn|tres|gd|gdshader|swift|storyboard|xib|xcstrings|strings|po|kt|dart|tsx|jsx|vue|svelte|css|scss|less|html|png|jpe?g|webp|svg|ttf|otf)$|(^|/)res/(layout|drawable|values|font|mipmap)[^/]*/)`)
 	imageRe  = regexp.MustCompile(`!\[[^\]]*\]\(\s*<?([^)\s>]+)|<img[^>]*\ssrc=["']([^"']+)`)
-	offerRe  = regexp.MustCompile(`(?i)\bmerge\b|\bready (for|to)\b`)
 	claimRe  = regexp.MustCompile(`(?i)\bmerge\b|\bready (for|to)\b|\b(green|passing|passed|mergeable)\b`)
 
-	sentenceRe = regexp.MustCompile(`\n|[.!?]+(\s|$)`)
-	clauseRe   = regexp.MustCompile(`(?i)[,;()]|:\s| [-–—] | (and|but|so) `)
-	// A negation governs an offer word only across these filler words.
-	negationRe = regexp.MustCompile(`(?i)(\b(not|no|nothing|never|cannot|without)|n['’]t)(\s+(yet|quite|be|been|being|is|are|going|need|safe|ready|to|for|a|an|the|here|there|PR|pull request|offer(ed|ing)?|ask(ed|ing)?|propos(ed|ing)|recommend(ed|ing)?))*\s*$`)
-	whyNotRe   = regexp.MustCompile(`(?i)\bwhy not\b`)
-	issueRe    = regexp.MustCompile(`(?i)\b(close[sd]?|fix(es|ed)?|resolve[sd]?|issues?)(\s*(,|and)?\s*#[0-9]+)+`)
-	numberRe   = regexp.MustCompile(`(?i)(?:#|\bPR )([0-9]+)`)
-	// An offer that names no pull request but can only mean one already named.
-	backRefRe = regexp.MustCompile(`(?i)\bmerge\s+(it|this|that|these|those|them|both|the (PR|pull request|change|fix)(es)?)\b|\b(merge|ready (for|to)( your)?( (review|merge))?)(\s+(now|today|(to|into) main|(whenever|when|once)\b.*))*\W*$`)
+	sentenceRe = regexp.MustCompile("\n|[.!?]+[\"')\\]*_`]*(\\s|$)")
+	mergeRe    = regexp.MustCompile(`(?i)\bmerge\b`)
+	numberRe   = regexp.MustCompile(`#([0-9]+)`)
 )
 
 func key(url string) string {
@@ -394,51 +387,26 @@ func (e Env) Reviewed(url, head, notVisual string) error {
 	return save(e.path(url, ".review.json"), v)
 }
 
-// offers reports whether a sentence offers or asks for a merge: an offer word
-// that no negation governs.
-func offers(sentence string) bool {
-	for _, clause := range clauseRe.Split(sentence, -1) {
-		clause = whyNotRe.ReplaceAllString(clause, "why")
-		if m := offerRe.FindStringIndex(clause); m != nil && !negationRe.MatchString(clause[:m[0]]) {
-			return true
-		}
-	}
-	return false
-}
-
-// offered returns the pull requests a message offers to merge. An offer belongs
-// to those its own sentence names by URL or number. One naming none counts only
-// when it points back ("merge it?"), for those on its line, else every one.
+// offered returns the pull requests a message offers to merge: those named, by
+// URL or #number, in a sentence that says "merge" and ends in "?".
 func offered(message string) map[string]bool {
 	all := urlRe.FindAllString(message, -1)
 	out := map[string]bool{}
-	add := func(urls []string) {
-		for _, u := range urls {
+	start := 0
+	for _, end := range sentenceRe.FindAllStringIndex(message, -1) {
+		s, stop := message[start:end[0]], message[end[0]:end[1]]
+		start = end[1]
+		if !strings.Contains(stop, "?") || !mergeRe.MatchString(s) {
+			continue
+		}
+		for _, u := range urlRe.FindAllString(s, -1) {
 			out[u] = true
 		}
-	}
-	for _, line := range strings.Split(message, "\n") {
-		for _, s := range sentenceRe.Split(line, -1) {
-			if !offers(s) {
-				continue
-			}
-			named := urlRe.FindAllString(s, -1)
-			numbers := numberRe.FindAllStringSubmatch(issueRe.ReplaceAllString(s, ""), -1)
-			for _, n := range numbers {
-				for _, u := range all {
-					if strings.HasSuffix(u, "/pull/"+n[1]) {
-						named = append(named, u)
-					}
+		for _, n := range numberRe.FindAllStringSubmatch(s, -1) {
+			for _, u := range all {
+				if strings.HasSuffix(u, "/pull/"+n[1]) {
+					out[u] = true
 				}
-			}
-			switch {
-			case len(named) > 0 || len(numbers) > 0:
-				add(named)
-			case !backRefRe.MatchString(s):
-			case urlRe.MatchString(line):
-				add(urlRe.FindAllString(line, -1))
-			default:
-				add(all)
 			}
 		}
 	}

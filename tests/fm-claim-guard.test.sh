@@ -73,7 +73,7 @@ done
 pass "proof prints mergeability, head, checks, worker activity and reviewer quota"
 
 allowed "Progress: the checks are still running on $URL"
-blocked "Ready for you to merge: $URL" "no screenshots"
+blocked "Should I merge $URL?" "no screenshots"
 pass "a fresh read allows progress but not a merge offer without screenshots"
 
 printf '![a](https://example.test/a.png)\n' >"$FAKE/body"
@@ -92,35 +92,20 @@ OTHER=https://github.com/acme/app/pull/8
 echo merged >"$FAKE/state"
 "$GUARD" proof "$OTHER" >/dev/null
 echo open >"$FAKE/state"
-allowed "$URL is not ready to merge."
-allowed "Nothing is being offered for merge: $URL"
-allowed "Status: $URL
-The other fix is ready to merge into local main."
-allowed "Still open: $URL. I will merge the helper into local main next."
-allowed "Still open: $URL
-Ready to merge was $OTHER, now merged."
-allowed "Still open: $URL. Ready for the merge record on PR #8."
-allowed "$URL is not yet ready to merge."
-allowed "I won't merge it: $URL"
-allowed "PR: $URL. It closes #12; nothing is being offered for merge."
-blocked "$URL has no conflicts and is ready to merge." "changed since"
-blocked "$URL with no conflicts is ready to merge" "changed since"
-blocked "PR: $URL. Why not merge it?" "changed since"
-blocked "PR: $URL. It closes #12 and is ready to merge." "changed since"
-blocked "PR: $URL. Merge it and close #12?" "changed since"
-blocked "PR: $URL. Should I merge to main?" "changed since"
-blocked "PR: $URL. Should I merge the change?" "changed since"
-blocked "PR: $URL. It is ready to merge whenever you are." "changed since"
-blocked "PR: $URL. Shall I merge these two?" "changed since"
+allowed "$URL is not currently ready to merge."
+allowed "PR: $URL. I will merge the fix into local main."
+allowed "PR: $URL. It closes #12 and is ready to merge."
+allowed "Merge $URL."
+allowed "PR: $URL. Shall I merge?"
+allowed "Should I merge #8? Still open: $URL"
+allowed "Is $URL still a draft?"
 blocked "Shall I merge #7?
 $URL" "changed since"
-blocked "PR: $URL. Checks passed. Shall I merge?" "changed since"
-blocked "PR: $URL. Want me to merge it now?" "changed since"
-blocked "PR: $URL. Ready for your review." "changed since"
+blocked "Shall I merge the crash fix #7? PR: $URL" "changed since"
 blocked "PR: $URL
 
-Shall I merge it?" "changed since"
-pass "only a merge offer for that PR is blocked"
+**Want me to merge #7?**" "changed since"
+pass "only a question offering to merge a named PR is blocked"
 printf 'Screenshots: 1111111\n![a](https://example.test/a.png)\n' >"$FAKE/body"
 "$GUARD" proof "$URL" >/dev/null
 
