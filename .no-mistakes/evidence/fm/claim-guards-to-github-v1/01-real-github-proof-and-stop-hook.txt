@@ -1,0 +1,54 @@
+# Real GitHub (read-only) through bin/fm-claim-guard.sh at 1a82d5ec, disposable home
+## before any proof
+BLOCKED  | The fix is ready for review: https://github.com/excalidraw/excalidraw/pull/13015
+         -> fm-claim-guard: That message reports on a pull request with no successful live read in the last 10 minutes. Run bin/fm-claim-guard.sh proof https://github.com/excalidraw/excalidraw/pull/13015, then send the message again corrected to what it prints; if the read fails, say the PR could not be checked and claim nothing about it.
+## proof of both PRs
+pr: https://github.com/excalidraw/excalidraw/pull/13015
+state: OPEN draft=false
+mergeable: true (blocked)
+head: 5f5c1e2a1569e2083ec47a4ad27b876e53b78d29
+checks: 2 passed, 0 failing, 0 pending
+screenshots: NOT OK, do not offer a merge: no screenshot line in the PR body names head 5f5c1e2a1569 (add "Screenshots: 5f5c1e2a1569" with images taken at it)
+worker: none recorded for this PR
+pr: https://github.com/mui/material-ui/pull/50088
+state: OPEN draft=false
+mergeable: true (blocked)
+head: 0aeb79416c2f59de6f60bbf00763c3cb7dfe1220
+checks: 25 passed, 0 failing, 0 pending
+screenshots: not needed
+worker: none recorded for this PR
+reviewer quota: (printed; redacted from evidence)
+exit=0
+## after proof
+ALLOWED  | Progress: checks are still running on https://github.com/excalidraw/excalidraw/pull/13015
+BLOCKED  | Should I merge https://github.com/excalidraw/excalidraw/pull/13015?
+         -> fm-claim-guard: Do not offer a merge for https://github.com/excalidraw/excalidraw/pull/13015 (no screenshot line in the PR body names head 5f5c1e2a1569 (add "Screenshots: 5f5c1e2a1569" with images taken at it)). Look at the screenshots for the current head, record it with bin/fm-claim-guard.sh reviewed <url> --head <sha>, run proof again; until then withdraw the merge offer.
+BLOCKED  | PR: https://github.com/excalidraw/excalidraw/pull/13015. Shall I merge #13015?
+         -> fm-claim-guard: Do not offer a merge for https://github.com/excalidraw/excalidraw/pull/13015 (no screenshot line in the PR body names head 5f5c1e2a1569 (add "Screenshots: 5f5c1e2a1569" with images taken at it)). Look at the screenshots for the current head, record it with bin/fm-claim-guard.sh reviewed <url> --head <sha>, run proof again; until then withdraw the merge offer.
+ALLOWED  | Should I merge https://github.com/mui/material-ui/pull/50088?
+## screenshot records
+$ fm-claim-guard.sh reviewed https://github.com/excalidraw/excalidraw/pull/13015 --head 5f5c1e2a1569e2083ec47a4ad27b876e53b78d29
+fm-claim-guard: no screenshot line in the PR body names head 5f5c1e2a1569 (add "Screenshots: 5f5c1e2a1569" with images taken at it)
+exit=1
+$ fm-claim-guard.sh reviewed https://github.com/excalidraw/excalidraw/pull/13015/files --head 5f5c1e2a1569e2083ec47a4ad27b876e53b78d29
+fm-claim-guard: not a pull request URL: https://github.com/excalidraw/excalidraw/pull/13015/files
+exit=1
+$ fm-claim-guard.sh reviewed 7 --head 5f5c1e2a1569e2083ec47a4ad27b876e53b78d29
+fm-claim-guard: not a pull request URL: 7
+exit=1
+$ fm-claim-guard.sh not-visual https://github.com/excalidraw/excalidraw/pull/13015 --head 0000000 x
+fm-claim-guard: head is now 5f5c1e2a1569, not 0000000; review the current head
+exit=1
+$ fm-claim-guard.sh not-visual https://github.com/excalidraw/excalidraw/pull/13015 --head 5f5c1e2a1569e2083ec47a4ad27b876e53b78d29 disposable-test-record
+recorded: no screenshots needed at this head
+exit=0
+ALLOWED  | Should I merge https://github.com/excalidraw/excalidraw/pull/13015?
+## unreadable PR
+pr: https://github.com/excalidraw/excalidraw/pull/99999999
+unreadable: error: "gh: Not Found (HTTP 404)" code: NOT_FOUND
+worker: none recorded for this PR
+reviewer quota: (printed; redacted from evidence)
+exit=1
+BLOCKED  | Checks are green on https://github.com/excalidraw/excalidraw/pull/99999999
+         -> fm-claim-guard: That message reports on a pull request with no successful live read in the last 10 minutes. Run bin/fm-claim-guard.sh proof https://github.com/excalidraw/excalidraw/pull/99999999, then send the message again corrected to what it prints; if the read fails, say the PR could not be checked and claim nothing about it.
+ALLOWED  | I could not check https://github.com/excalidraw/excalidraw/pull/99999999 just now.

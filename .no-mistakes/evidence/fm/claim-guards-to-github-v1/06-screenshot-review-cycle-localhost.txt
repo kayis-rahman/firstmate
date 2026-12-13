@@ -1,0 +1,83 @@
+# real guard + real gh-axi/gh against a localhost GitHub API emulator (synthetic PR, synthetic token)
+## head 1, no screenshots
+$ fm-claim-guard.sh proof https://github.localhost/acme/app/pull/7
+pr: https://github.localhost/acme/app/pull/7
+state: OPEN draft=false
+mergeable: true (clean)
+head: 1111111aaaaaaabbbbbbbccccccc2222222ddddd
+checks: 1 passed, 0 failing, 0 pending
+screenshots: NOT OK, do not offer a merge: no screenshots in the PR body
+worker: none recorded for this PR
+reviewer quota:
+quota: not queried in the localhost scenario
+exit=0
+BLOCKED  | Should I merge https://github.localhost/acme/app/pull/7?
+         -> fm-claim-guard: Do not offer a merge for https://github.localhost/acme/app/pull/7 (no screenshots in the PR body). Look at the screenshots for the current head, record it with bin/fm-claim-guard.sh reviewed <url> --head <sha>, run proof again; until then withdraw the merge offer.
+$ fm-claim-guard.sh reviewed https://github.localhost/acme/app/pull/7 --head 1111111
+fm-claim-guard: the PR body has no screenshots
+exit=1
+## screenshots naming head 1
+$ fm-claim-guard.sh proof https://github.localhost/acme/app/pull/7
+pr: https://github.localhost/acme/app/pull/7
+state: OPEN draft=false
+mergeable: true (clean)
+head: 1111111aaaaaaabbbbbbbccccccc2222222ddddd
+checks: 1 passed, 0 failing, 0 pending
+screenshots: NOT OK, do not offer a merge: screenshots not reviewed at head 1111111aaaaa
+worker: none recorded for this PR
+reviewer quota:
+quota: not queried in the localhost scenario
+exit=0
+BLOCKED  | Should I merge https://github.localhost/acme/app/pull/7?
+         -> fm-claim-guard: Do not offer a merge for https://github.localhost/acme/app/pull/7 (screenshots not reviewed at head 1111111aaaaa). Look at the screenshots for the current head, record it with bin/fm-claim-guard.sh reviewed <url> --head <sha>, run proof again; until then withdraw the merge offer.
+$ fm-claim-guard.sh reviewed https://github.localhost/acme/app/pull/7 --head 1111111
+recorded: screenshots reviewed; run proof again before offering the merge
+exit=0
+$ fm-claim-guard.sh proof https://github.localhost/acme/app/pull/7
+pr: https://github.localhost/acme/app/pull/7
+state: OPEN draft=false
+mergeable: true (clean)
+head: 1111111aaaaaaabbbbbbbccccccc2222222ddddd
+checks: 1 passed, 0 failing, 0 pending
+screenshots: ok (1 in the body)
+worker: none recorded for this PR
+reviewer quota:
+quota: not queried in the localhost scenario
+exit=0
+ALLOWED  | Should I merge https://github.localhost/acme/app/pull/7?
+ALLOWED  | Shall I merge #7? PR: https://github.localhost/acme/app/pull/7
+## images swapped after review
+$ fm-claim-guard.sh proof https://github.localhost/acme/app/pull/7
+pr: https://github.localhost/acme/app/pull/7
+state: OPEN draft=false
+mergeable: true (clean)
+head: 1111111aaaaaaabbbbbbbccccccc2222222ddddd
+checks: 1 passed, 0 failing, 0 pending
+screenshots: NOT OK, do not offer a merge: screenshots changed since they were reviewed
+worker: none recorded for this PR
+reviewer quota:
+quota: not queried in the localhost scenario
+exit=0
+BLOCKED  | Should I merge https://github.localhost/acme/app/pull/7?
+         -> fm-claim-guard: Do not offer a merge for https://github.localhost/acme/app/pull/7 (screenshots changed since they were reviewed). Look at the screenshots for the current head, record it with bin/fm-claim-guard.sh reviewed <url> --head <sha>, run proof again; until then withdraw the merge offer.
+## new head pushed
+$ fm-claim-guard.sh proof https://github.localhost/acme/app/pull/7
+pr: https://github.localhost/acme/app/pull/7
+state: OPEN draft=false
+mergeable: true (clean)
+head: 3333333aaaaaaabbbbbbbccccccc2222222ddddd
+checks: 1 passed, 0 failing, 0 pending
+screenshots: NOT OK, do not offer a merge: no screenshot line in the PR body names head 3333333aaaaa (add "Screenshots: 3333333aaaaa" with images taken at it)
+worker: none recorded for this PR
+reviewer quota:
+quota: not queried in the localhost scenario
+exit=0
+BLOCKED  | Should I merge https://github.localhost/acme/app/pull/7?
+         -> fm-claim-guard: Do not offer a merge for https://github.localhost/acme/app/pull/7 (no screenshot line in the PR body names head 3333333aaaaa (add "Screenshots: 3333333aaaaa" with images taken at it)). Look at the screenshots for the current head, record it with bin/fm-claim-guard.sh reviewed <url> --head <sha>, run proof again; until then withdraw the merge offer.
+$ fm-claim-guard.sh reviewed https://github.localhost/acme/app/pull/7 --head 1111111
+fm-claim-guard: head is now 3333333aaaaa, not 1111111; review the current head
+exit=1
+ALLOWED  | PR: https://github.localhost/acme/app/pull/7. It is not ready to merge.
+## stale receipt
+BLOCKED  | Status: https://github.localhost/acme/app/pull/7
+         -> fm-claim-guard: That message reports on a pull request with no successful live read in the last 10 minutes. Run bin/fm-claim-guard.sh proof https://github.localhost/acme/app/pull/7, then send the message again corrected to what it prints; if the read fails, say the PR could not be checked and claim nothing about it.

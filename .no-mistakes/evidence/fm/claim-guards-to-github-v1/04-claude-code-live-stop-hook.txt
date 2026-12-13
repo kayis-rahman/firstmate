@@ -1,0 +1,2 @@
+ok - claude (2.1.346 (Claude Code)): a final message naming an unproved PR is blocked
+e2e exit=0

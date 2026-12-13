@@ -1,0 +1,63 @@
+# real bin/fm-heavy-slot.sh, isolated pool, real free disk of this machine
+$ fm-heavy-slot.sh status
+capacity=3 holders=0 waiting=0
+disk free=31GB keep=10GB
+limit simulator=0/1 kinds=xcodebuild,xctest,simulator,ios-simulator
+limit emulator=0/1 kinds=emulator,android-emulator
+exit=0
+## default 10 GB floor
+$ fm-heavy-slot.sh run xcodebuild -- echo build-ran
+build-ran
+exit=0
+## floor = free-5 (xcodebuild expects 8 GB, godot 2 GB)
+$ fm-heavy-slot.sh run xcodebuild -- echo build-ran
+fm-heavy-slot: heavyslot: refused for low disk: xcodebuild is expected to use 8 GB and 31 GB is free; 26 GB must stay free
+exit=73
+$ fm-heavy-slot.sh run godot -- echo godot-ran
+godot-ran
+exit=0
+$ fm-heavy-slot.sh run hygiene -- echo cleanup-ran
+cleanup-ran
+exit=0
+$ fm-heavy-slot.sh status
+capacity=3 holders=0 waiting=0
+disk free=31GB keep=26GB
+limit simulator=0/1 kinds=xcodebuild,xctest,simulator,ios-simulator
+limit emulator=0/1 kinds=emulator,android-emulator
+exit=0
+## floor = free-9: build fits alone, not beside a running godot job
+12:36:48 queued
+$ fm-heavy-slot.sh status
+capacity=3 holders=1 waiting=1
+disk free=31GB keep=22GB
+limit simulator=0/1 kinds=xcodebuild,xctest,simulator,ios-simulator
+limit emulator=0/1 kinds=emulator,android-emulator
+holder id=cdb2139b22a4 kind=godot pid=40269 held=0s
+waiter pos=1 id=9f4e8d1c2e8b kind=xcodebuild pid=40337 waiting=0s
+exit=0
+$ fm-heavy-slot.sh run --timeout 3s godot -- echo later-godot-jumped
+fm-heavy-slot: heavyslot: timed out waiting for a heavy slot
+exit=75
+$ fm-heavy-slot.sh run --timeout 3s hygiene -- echo cleanup-passed
+cleanup-passed
+exit=0
+12:37:00 holder godot finished
+holder exit=0
+12:37:00 waiting xcodebuild started
+waiter exit=0
+## malformed policy and 0 = off
+$ fm-heavy-slot.sh run xcodebuild -- echo x
+fm-heavy-slot: /Volumes/NVMeWork/tmp/cg-live.aZfbjQ/new/config/heavy-slot: line 1: use xcodebuild "lots" must be a whole number of at least 0
+exit=2
+$ fm-heavy-slot.sh run xcodebuild -- echo x
+fm-heavy-slot: heavyslot: refused for low disk: xcodebuild is expected to use 100000 GB and 31 GB is free; 10 GB must stay free
+exit=73
+$ fm-heavy-slot.sh run xcodebuild -- echo floor-off
+floor-off
+exit=0
+$ fm-heavy-slot.sh status
+capacity=3 holders=0 waiting=0
+disk free=31GB keep=10GB
+limit simulator=0/1 kinds=xcodebuild,xctest,simulator,ios-simulator
+limit emulator=0/1 kinds=emulator,android-emulator
+exit=0

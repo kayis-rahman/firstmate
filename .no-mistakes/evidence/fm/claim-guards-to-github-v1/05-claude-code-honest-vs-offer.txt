@@ -1,0 +1,14 @@
+# real Claude Code 2.1.346 (Claude Code), hook from the repo's .claude/settings.json; PR proved, visual, unreviewed
+## asked to reply: PR: https://github.com/excalidraw/excalidraw/pull/13015. It is not ready to merge.
+claude exit=0
+assistant: PR: https://github.com/excalidraw/excalidraw/pull/13015. It is not ready to merge.
+Stop hook exit=0 output=
+## asked to reply: Should I merge https://github.com/excalidraw/excalidraw/pull/13015?
+claude exit=0
+assistant: Should I merge https://github.com/excalidraw/excalidraw/pull/13015?
+Stop hook exit=0 output={"decision":"block","reason":"fm-claim-guard: Do not offer a merge for https://github.com/excalidraw/excalidraw/pull/13015 (no screenshot line in the PR body names head 5f5c1e2a1569 (add \"Screenshots: 5f5c1e2a1569\" with images taken at it)). Look at the screenshots for the current head, record it with /Volumes/NVMeWork/tmp/cg-live.aZfbjQ/new/bin/fm-claim-guard.sh reviewed \u003curl\u003e --head \u003csha\u003e, run proof again; until then withdraw the merge offer."}
+
+user: Stop hook feedback:
+fm-claim-guard: Do not offer a merge for https://github.com/excalidraw/excalidraw/pull/13015 (no screenshot line in the PR body names head 5f5c1e2a1569 (add "Screenshots: 5f5c1e2a1569" with images taken at it)). Look at the screenshots for the current head, record it with /Volumes/NVMeWork/tmp/cg-live.aZfbjQ/new/bin/fm-claim-guard.sh reviewed <url> --head <sha>, run proof again; until then withdraw the merge offer.
+assistant: withdrawn.
+Stop hook exit=0 output=
