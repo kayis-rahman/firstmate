@@ -63,10 +63,13 @@ var (
 
 	sentenceRe = regexp.MustCompile(`\n|[.!?]+(\s|$)`)
 	clauseRe   = regexp.MustCompile(`(?i)[,;()]|:\s| [-–—] | (and|but|so) `)
-	negationRe = regexp.MustCompile(`(?i)\b(not|no|nothing|never|cannot|without)\b|n['’]t\b`)
+	// A negation governs an offer word only across these filler words.
+	negationRe = regexp.MustCompile(`(?i)(\b(not|no|nothing|never|cannot|without)|n['’]t)(\s+(yet|quite|be|been|being|is|are|going|need|safe|ready|to|for|a|an|the|here|there|PR|pull request|offer(ed|ing)?|ask(ed|ing)?|propos(ed|ing)|recommend(ed|ing)?))*\s*$`)
+	whyNotRe   = regexp.MustCompile(`(?i)\bwhy not\b`)
+	issueRe    = regexp.MustCompile(`(?i)\b(close[sd]?|fix(es|ed)?|resolve[sd]?|issues?)(\s*(,|and)?\s*#[0-9]+)+`)
 	numberRe   = regexp.MustCompile(`(?i)(?:#|\bPR )([0-9]+)`)
 	// An offer that names no pull request but can only mean one already named.
-	backRefRe = regexp.MustCompile(`(?i)\bmerge\s+(it|this|that|them|both|the (PR|pull request))\b|\bmerge(\s+(now|today))?\W*$|\bready (for|to)( your)?( (review|merge))?\W*$`)
+	backRefRe = regexp.MustCompile(`(?i)\bmerge\s+(it|this|that|these|those|them|both|the (PR|pull request|change|fix)(es)?)\b|\b(merge|ready (for|to)( your)?( (review|merge))?)(\s+(now|today|(to|into) main|(whenever|when|once)\b.*))*\W*$`)
 )
 
 func key(url string) string {
@@ -392,9 +395,10 @@ func (e Env) Reviewed(url, head, notVisual string) error {
 }
 
 // offers reports whether a sentence offers or asks for a merge: an offer word
-// with no negation before it in the same clause.
+// that no negation governs.
 func offers(sentence string) bool {
 	for _, clause := range clauseRe.Split(sentence, -1) {
+		clause = whyNotRe.ReplaceAllString(clause, "why")
 		if m := offerRe.FindStringIndex(clause); m != nil && !negationRe.MatchString(clause[:m[0]]) {
 			return true
 		}
@@ -419,7 +423,7 @@ func offered(message string) map[string]bool {
 				continue
 			}
 			named := urlRe.FindAllString(s, -1)
-			numbers := numberRe.FindAllStringSubmatch(s, -1)
+			numbers := numberRe.FindAllStringSubmatch(issueRe.ReplaceAllString(s, ""), -1)
 			for _, n := range numbers {
 				for _, u := range all {
 					if strings.HasSuffix(u, "/pull/"+n[1]) {

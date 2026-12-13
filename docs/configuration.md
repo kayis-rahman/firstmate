@@ -4335,6 +4335,7 @@ A malformed file or env value is an error that names the file and line and makes
 
 Service is first come, first served within every limit.
 A waiter held back only by its own kind's limit keeps its place but lets other kinds behind it start, and it starts first as soon as its limit and the total have room, so it is never starved.
+A waiter short only of disk room instead holds back every later job that uses disk until the running holders finish and it can start.
 `bin/fm-heavy-slot.sh status` lists each limit's use and flags a holder past its warning age as `LONG`.
 While the pool binary is built, the watcher checks at most every 60 seconds and queues one `check: heavy hold long: <kind> held <time> past <age> (pid, id)` wake per holder, reported once machine-wide by whichever home's watcher sees it first; the job is never stopped.
 `bin/fm-watch.sh`'s header owns that wake.

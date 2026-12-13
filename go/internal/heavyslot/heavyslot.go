@@ -153,12 +153,18 @@ func indexOf(es []Entry, id string) int {
 // firstAdmissible returns the queue index of the earliest waiter that may start
 // now, or -1. A waiter held back only by its own kind's limit is passed over so
 // it cannot block other kinds; it keeps its place and goes first the moment its
-// limit and the total have room, so it is never starved.
+// limit and the total have room. A waiter short only of disk room holds back
+// every later job that uses disk, so the holders drain and it is never starved.
 func (l *Lock) firstAdmissible(s *State) int {
+	short := false
 	for i, w := range s.Queue {
-		if l.Cfg.Admissible(s.Holders, w.Kind) && l.roomBeside(s.Holders, w.Kind) {
+		if !l.Cfg.Admissible(s.Holders, w.Kind) || short && l.Cfg.UseFor(w.Kind) > 0 {
+			continue
+		}
+		if l.roomBeside(s.Holders, w.Kind) {
 			return i
 		}
+		short = true
 	}
 	return -1
 }
