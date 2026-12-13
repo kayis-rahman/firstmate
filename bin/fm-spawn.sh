@@ -3504,6 +3504,7 @@ esac
 
 case "$DISPATCH_OVERRIDE" in *[![:print:]]*) echo 'error: --dispatch-override must be a printable reason' >&2; exit 1 ;; esac
 DISPATCH_RECORD="$DATA/$ID/dispatch-resolution.json"
+dispatch_outcome=
 if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ] && [ -f "$CONFIG/crew-dispatch.json" ]; then
   if [ ! -e "$DISPATCH_RECORD" ]; then
     echo "error: config/crew-dispatch.json is active and task $ID has no recorded dispatch resolution; run bin/fm-dispatch-resolve.sh $DATA/$ID/brief.md --project <name> first" >&2
@@ -3518,10 +3519,15 @@ if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ] && [ -f "$CONFIG/crew-disp
     echo "error: malformed dispatch resolution $DISPATCH_RECORD for task $ID; rerun bin/fm-dispatch-resolve.sh $DATA/$ID/brief.md --project <name>" >&2
     exit 1
   fi
-  if [ "$dispatch_status" = clear ] && [ -z "$DISPATCH_OVERRIDE" ] \
+  dispatch_outcome=no-pick
+  [ "$dispatch_status" != clear ] || dispatch_outcome=used
+  if [ "$dispatch_status" = clear ] \
     && { [ "$RAW_LAUNCH" -eq 1 ] || [ "$HARNESS" != "$selected_harness" ] \
       || { [ -n "$selected_model" ] && [ "${MODEL:-}" != "$selected_model" ]; } \
       || { [ -n "$selected_effort" ] && [ "${EFFORT:-}" != "$selected_effort" ]; }; }; then
+    dispatch_outcome=overrode
+  fi
+  if [ "$dispatch_outcome" = overrode ] && [ -z "$DISPATCH_OVERRIDE" ]; then
     echo "error: launch flags do not match the clear dispatch selection --harness $selected_harness${selected_model:+ --model $selected_model}${selected_effort:+ --effort $selected_effort} recorded in $DISPATCH_RECORD; pass those flags with no raw launch command, or record this task's override with --dispatch-override <reason>" >&2
     exit 1
   fi
@@ -9069,11 +9075,11 @@ if [ "$BACKEND" = rex ] && [ "$HARNESS" = claude ] && rex_claude_resume_enabled;
 fi
 # Dispatch outcome: whether this spawn used the resolver's pick
 # (bin/fm-dispatch-resolve.sh owns the log; bin/fm-jev-report.sh reads it).
-if [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ] && [ -f "$CONFIG/crew-dispatch.json" ]; then
-  jq -cn --arg task "$ID" --arg reason "$DISPATCH_OVERRIDE" --arg status "${dispatch_status:-}" \
+if [ -n "$dispatch_outcome" ]; then
+  jq -cn --arg task "$ID" --arg reason "$DISPATCH_OVERRIDE" --arg outcome "$dispatch_outcome" \
     --arg harness "$HARNESS" --arg model "${MODEL:-}" --arg effort "${EFFORT:-}" \
     '{ts: (now | floor), event: "spawn", task: $task,
-      outcome: (if $reason != "" then "overrode" elif $status == "clear" then "used" else "no-pick" end),
+      outcome: $outcome,
       reason: (if $reason == "" then null else $reason end), spawned: {harness: $harness, model: $model, effort: $effort}}' \
     >> "$STATE/dispatch-outcomes.jsonl" 2>/dev/null || echo "warning: could not append $STATE/dispatch-outcomes.jsonl" >&2
 fi

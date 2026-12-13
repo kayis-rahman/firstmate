@@ -526,6 +526,8 @@ test_recorded_dispatch_selection_allows_matching_flags() {
   expect_code 0 "$status" "flags equal to the recorded selection should launch: $out"
   assert_meta_profile "$HOME_DIR/state/$id.meta" codex gpt-5 high
   assert_no_grep 'dispatch_override=' "$HOME_DIR/state/$id.meta" "a matching launch should record no override"
+  assert_equals 'used' "$(jq -r 'select(.event == "spawn") | .outcome' "$HOME_DIR/state/dispatch-outcomes.jsonl")" \
+    "the outcome log did not count the matching launch as used"
   pass "a recorded dispatch selection allows the matching launch flags"
 }
 
@@ -548,6 +550,27 @@ test_recorded_dispatch_selection_allows_recorded_override() {
     "$(jq -r 'select(.event == "spawn") | "\(.outcome) \(.reason) \(.spawned.harness)"' "$HOME_DIR/state/dispatch-outcomes.jsonl")" \
     "the outcome log omitted the override"
   pass "a task override with its reason permits a different launch and is recorded"
+}
+
+test_dispatch_override_outcome_follows_the_pick() {
+  local rec id out status case_name record_status expected
+  for case_name in matching:clear:used unpicked:ambiguous:no-pick; do
+    IFS=: read -r case_name record_status expected <<<"$case_name"
+    id=profile-outcome-$case_name-z13
+    rec=$(make_spawn_case "profile-outcome-$case_name" claude "$id")
+    read_case_record "$rec"
+    enable_dispatch_profile "$HOME_DIR"
+    record_dispatch "$HOME_DIR" "$id" "$record_status" codex gpt-5 high
+
+    out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+      "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort high \
+      --dispatch-override 'shared batch reason')
+    status=$?
+    expect_code 0 "$status" "a $case_name launch with an override reason should launch: $out"
+    assert_equals "$expected" "$(jq -r 'select(.event == "spawn") | .outcome' "$HOME_DIR/state/dispatch-outcomes.jsonl")" \
+      "wrong outcome for a $case_name launch with an override reason"
+  done
+  pass "an override reason alone does not count as overriding the pick"
 }
 
 test_recorded_dispatch_selection_leaves_unset_effort_unbound() {
@@ -3210,6 +3233,7 @@ test_active_dispatch_profile_allows_explicit_harness
 test_recorded_dispatch_selection_refuses_conflicting_flags
 test_recorded_dispatch_selection_allows_matching_flags
 test_recorded_dispatch_selection_allows_recorded_override
+test_dispatch_override_outcome_follows_the_pick
 test_recorded_dispatch_selection_leaves_unset_effort_unbound
 test_recorded_dispatch_selection_refuses_raw_launch_without_override
 test_active_dispatch_without_task_record_is_refused

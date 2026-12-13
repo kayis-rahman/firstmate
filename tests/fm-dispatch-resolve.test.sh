@@ -569,9 +569,8 @@ TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
 assert_equals 'https://api.typesafe.ai/dotenv/decide' "$(grep -E '^https?://' "$LOG/argv")" ".env supplies the TypeSafe path"
 reset_log
 FM_JEV_QUOTA_GUARD_BIN=/usr/bin/false TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
-assert_contains "$out" '  source: quota-guard' "a quota guard refusal falls back without Jev"
-assert_contains "$out" '  status: clear' "a quota guard refusal resolves the default"
-assert_contains "$out" "  profile: --harness 'cursor'" "a quota guard refusal picks from the default profiles"
+assert_contains "$out" '  status: error' "a quota guard refusal resolves like an unavailable Jev"
+assert_not_contains "$out" '  profile:' "a quota guard refusal picks no profile"
 assert_contains "$out" 'jev quota guard' "a quota guard refusal names itself"
 [ ! -s "$LOG/argv" ] || fail "a quota guard refusal still reached curl"
 reset_log
@@ -2238,6 +2237,11 @@ assert_contains "$out" 'confidence: 0.96' "Jev's confidence is printed"
 assert_equals $'table-hit table pager project clear sonnet null\npager-trailer table trailer escalate - null\ntable-miss jev rule_4 clear cursor-grok-4.6-medium 0.96' \
   "$(jq -r '"\(.task) \(.source) \(.rule) \(.status) \(.pick.model // "-") \(.confidence)"' "$OUTCOMES")" \
   "one outcome line per resolution"
+reset_log
+FM_JEV_QUOTA_GUARD_BIN=/usr/bin/false TYPESAFE_API_KEY=$KEY run code out err "$HOME_DIR/data/table-miss/brief.md" --project other
+assert_equals 'quota-guard error null' "$(tail -n 1 "$OUTCOMES" | jq -r '"\(.source) \(.status) \(.pick)"')" \
+  "a quota guard refusal is logged without a pick"
+sed -i.bak '$d' "$OUTCOMES"
 printf '%s\n' '{"ts":1,"event":"spawn","task":"table-hit","outcome":"used","reason":null}' \
   '{"ts":2,"event":"spawn","task":"table-miss","outcome":"overrode","reason":"captain said opus"}' >> "$OUTCOMES"
 report=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-jev-report.sh")
@@ -2247,6 +2251,15 @@ jq '.table[0].match = {task: "("}' "$RULES" > "$RULES.tmp" && mv "$RULES.tmp" "$
 TYPESAFE_API_KEY=$KEY run code out err "$HOME_DIR/data/table-miss/brief.md" --project other
 assert_equals 2 "$code" "a bad table regex is a configuration error"
 assert_contains "$err" 'valid regex' "the regex error is named"
+reset_log
+run code out err "$HOME_DIR/data/table-miss/brief.md" --project other
+assert_equals 2 "$code" "a bad table regex is a configuration error with no key"
+for bad in '.table = {}' '.table = [1]' '.table[0].name = ""' '.table[0].match = {project: 1}'; do
+  jq '.table = [{name: "a", match: {task: "a"}, use: {harness: "claude"}}]' "$BASE_RULES" | jq "$bad" > "$RULES"
+  run code out err "$HOME_DIR/data/table-miss/brief.md" --project other
+  assert_equals 2 "$code" "a malformed table is a configuration error with no key: $bad"
+  assert_contains "$err" 'table' "the table error is named: $bad"
+done
 cp "$BASE_RULES" "$RULES"
 pass "fixed rule table and outcome log"
 
