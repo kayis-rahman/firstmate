@@ -151,7 +151,7 @@ Default collection performs bounded concurrent remote-ledger reads for registere
 remote homes under one shared snapshot budget and may refresh the parent-side cache.
 --include-prs additionally performs live GitHub discovery and checks.
 
-Default fields: schema, home, generated, prs, in_flight{id,kind,state,repo,name,doing},
+Default fields: schema, home, generated, prs, jev_guard, in_flight{id,kind,state,repo,name,doing},
   secondmates{id,state,doing,provenance,freshness,age_seconds,contradiction,reason},
   secondmate_reconcile{id,spawn_gen,host,kind,ids},
   decisions_open{id,key,verb,summary,question,owner}, landed{id,what,artifact,owner},
@@ -354,6 +354,33 @@ EOF
   fi
 fi
 
+# --- Jev quota guard line ----------------------------------------------------
+# Read-only over the guard's own records (go/internal/jevquota owns them); it
+# never runs a quota check. The percents are the guard's last cached reading.
+jev_guard_line() {  # <state-dir>
+  local dir=$1 line
+  line=$(jq -nr --arg now "$NOW" \
+    --arg state "$(cat "$dir/jev-quota-guard.json" 2>/dev/null)" \
+    --arg cache "$(cat "$dir/jev-quota-cache.json" 2>/dev/null)" \
+    --arg change "$(tail -n 1 "$dir/jev-quota-guard.log" 2>/dev/null)" '
+    def obj: try (fromjson | objects) catch null;
+    def pct: if type == "number" then "\((. * 10 | round) / 10)%" else "unknown" end;
+    ($state | obj) as $s
+    | (($cache | obj) // {} | if .ok == true then . else {} end) as $c
+    | ({ok:"ok", unknown:"unknown", five_hour_low:"paused for low quota",
+        weekly_low:"paused for low quota", daily_share_spent:"paused for low quota"}[$s.state // ""]) as $label
+    | if $label == null then empty else
+        (if $s.day.date == ($now | fromdateiso8601 | strflocaltime("%Y-%m-%d")) and ($c.weekly | type) == "number"
+         then "\([$s.day.start_pct - $c.weekly, 0] | max | pct) of \($s.day.share_limit | pct)"
+         else "unknown" end) as $used
+        | (($change | obj | .ts | todate) // "unknown") as $changed
+        | "Jev quota guard: \($label), 5-hour \($c.five_hour | pct) left, weekly \($c.weekly | pct) left, today\u0027s share used \($used), last state change \($changed)"
+      end
+  ' 2>/dev/null)
+  printf '%s\n' "${line:-Jev quota guard: no data}"
+}
+JEV_GUARD=$(jev_guard_line "${FM_STATE_OVERRIDE:-$(printf '%s' "$SNAP" | jq -r .fm_home)/state}")
+
 # --- projection: canonical snapshot -> fm-bearings.v1 model (JSON) ----------
 BEARINGS_TODAY=${NOW%%T*}
 case "$BEARINGS_TODAY" in
@@ -365,6 +392,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   --arg now "$NOW" \
   --arg today "$BEARINGS_TODAY" \
   --arg prs "$PR_STATUS" \
+  --arg jev_guard "$JEV_GUARD" \
   --arg fields "$FIELDS" \
   --argjson landed_n "$FM_BEARINGS_LANDED" \
   --argjson landed_per_home_n "$FM_BEARINGS_LANDED_PER_HOME" \
@@ -635,6 +663,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
       home: $home,
       generated: $now,
       prs: $prs,
+      jev_guard: $jev_guard,
       contributions:(
         ([$snap.contributions + {owner:"(main)"}]
           + [($snap.secondmate_current.records // [])[] as $m | if $m.contributions == null then null else $m.contributions + {owner:$m.id} end])

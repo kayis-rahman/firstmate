@@ -1081,6 +1081,30 @@ test_default_is_bounded_and_local_only() {
   pass "default output is bounded, local-only, and marks omitted surfaces"
 }
 
+test_jev_guard_line() {
+  local home fakebin line prefix="Jev quota guard:"
+  home=$(make_home jevguard); write_fixture "$home"
+  fakebin=$(make_fakebin "$home")
+  line() { TZ=UTC run "$home" "$fakebin" --json | jq -r .jev_guard; }
+  [ "$(line)" = "$prefix no data" ] || fail "absent guard state must read no data, got: $(line)"
+  printf 'not json\n' > "$home/state/jev-quota-guard.json"
+  [ "$(line)" = "$prefix no data" ] || fail "unreadable guard state must read no data, got: $(line)"
+
+  printf '{"state":"ok","ts":1,"day":{"date":"2026-07-11","start_pct":98,"share_limit":19.6}}\n' \
+    > "$home/state/jev-quota-guard.json"
+  printf '{"fetched_at":1,"ok":true,"five_hour":80,"weekly":95.5}\n' > "$home/state/jev-quota-cache.json"
+  printf '{"ts":1783760400,"from":"","to":"ok"}\n' > "$home/state/jev-quota-guard.log"
+  [ "$(line)" = "$prefix ok, 5-hour 80% left, weekly 95.5% left, today's share used 2.5% of 19.6%, last state change 2026-07-11T09:00:00Z" ] \
+    || fail "ok line wrong: $(line)"
+
+  printf '{"state":"five_hour_low","ts":1,"day":{"date":"2026-07-10","start_pct":98,"share_limit":19.6}}\n' \
+    > "$home/state/jev-quota-guard.json"
+  printf '{"fetched_at":1,"ok":true,"five_hour":5,"weekly":60}\n' > "$home/state/jev-quota-cache.json"
+  [ "$(line)" = "$prefix paused for low quota, 5-hour 5% left, weekly 60% left, today's share used unknown, last state change 2026-07-11T09:00:00Z" ] \
+    || fail "paused line wrong: $(line)"
+  pass "Jev quota guard line reports ok, paused, and no data"
+}
+
 test_toon_json_parity() {
   local home fakebin toon json keys k
   home=$(make_home parity); write_fixture "$home"
@@ -3578,4 +3602,5 @@ fm_test_run \
   test_revealed_deferred_holds_show_their_deferral_reason \
   test_pr_repository_cap_and_expansion \
   test_per_repository_pr_cap_is_disclosed \
-  test_projection_and_toon_fail_closed
+  test_projection_and_toon_fail_closed \
+  test_jev_guard_line

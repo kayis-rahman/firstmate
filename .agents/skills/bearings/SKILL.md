@@ -159,6 +159,7 @@ Every `/bearings` chat response renders EXACTLY these four sections, in THIS ord
    Empty-state: "Nothing is underway."
 4. **Charted Next** - queued or gated work waiting on the fleet or a date, deferred or aged captain-hold safety gates, plus action-free fleet-integrity warnings.
    Empty-state: "Nothing is queued."
+   Its last line, after the queued rows or the empty-state sentence, is always the snapshot's `jev_guard` string as written; the file-mode report carries it in the same place.
 
 Rules that keep the contract unambiguous:
 

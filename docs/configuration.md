@@ -4295,6 +4295,7 @@ The optional local, gitignored `config/jev-quota-guard` holds `key=value` lines;
 - `cache_seconds=120`: how long one quota reading is reused across calls.
 
 Each state change (`ok`, `five_hour_low`, `weekly_low`, `daily_share_spent`, `unknown`) writes one line to `state/jev-quota-guard.log` (bounded) and updates `state/jev-quota-guard.json`; `bin/fm-jev-report.sh` shows the current state and the last changes.
+The daily fleet report carries the same records as one line, from `bin/fm-bearings-snapshot.sh`'s `jev_guard` field.
 
 ## Heavy-job pool (config/heavy-slot)
 
