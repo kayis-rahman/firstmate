@@ -1,0 +1,55 @@
+## S1 no guard records yet
+  report: Jev quota guard: no data
+  toon:   jev_guard: "Jev quota guard: no data"
+## S2 healthy quota recorded by the real guard (5h 80, weekly 95.5)
+jev-quota-guard: ok: 5-hour 80% left, weekly 95.5% left, today used 0% of 19.1%
+  guard check exit=0
+  report: Jev quota guard: ok, 5-hour 80% left, weekly 95.5% left (read 2026-12-13T10:54:45Z), today's share used 0% of 19.1%, last state change 2026-12-13T10:54:45Z
+  toon:   jev_guard: "Jev quota guard: ok, 5-hour 80% left, weekly 95.5% left (read 2026-12-13T10:54:45Z), today's share used 0% of 19.1%, last state change 2026-12-13T10:54:45Z"
+## S2b more spent same day (weekly 93)
+  guard check exit=0
+  report: Jev quota guard: ok, 5-hour 80% left, weekly 93% left (read 2026-12-13T10:54:45Z), today's share used 2.5% of 19.1%, last state change 2026-12-13T10:54:45Z
+## S3 5-hour window drops to 5
+jev-quota-guard: five_hour_low: 5-hour window 5% left, floor 20%
+  guard check exit=1
+  report: Jev quota guard: paused for low quota, 5-hour 5% left, weekly 93% left (read 2026-12-13T10:54:46Z), today's share used 2.5% of 19.1%, last state change 2026-12-13T10:54:46Z
+  toon:   jev_guard: "Jev quota guard: paused for low quota, 5-hour 5% left, weekly 93% left (read 2026-12-13T10:54:46Z), today's share used 2.5% of 19.1%, last state change 2026-12-13T10:54:46Z"
+## S3b weekly window drops to 12
+jev-quota-guard: weekly_low: weekly window 12% left, floor 20%
+  guard check exit=1
+  report: Jev quota guard: paused for low quota, 5-hour 60% left, weekly 12% left (read 2026-12-13T10:54:47Z), today's share used 83.5% of 19.1%, last state change 2026-12-13T10:54:47Z
+## S3c today's share spent (weekly 60 from 95.5 baseline)
+jev-quota-guard: daily_share_spent: today's share spent: used 35.5% of 19.1% weekly allowance
+  guard check exit=1
+  report: Jev quota guard: paused for low quota, 5-hour 60% left, weekly 60% left (read 2026-12-13T10:54:47Z), today's share used 35.5% of 19.1%, last state change 2026-12-13T10:54:47Z
+## S3d recovery
+jev-quota-guard: ok: 5-hour 70% left, weekly 95.5% left, today used 0% of 19.1%
+  guard check exit=0
+  report: Jev quota guard: ok, 5-hour 70% left, weekly 95.5% left (read 2026-12-13T10:54:48Z), today's share used 0% of 19.1%, last state change 2026-12-13T10:54:48Z
+## S4 quota-axi failing
+jev-quota-guard: unknown: quota-axi unavailable: exit status 1 (quota unknown, calls continue)
+  guard check exit=0
+  report: Jev quota guard: unknown, 5-hour unknown left, weekly unknown left (read 2026-12-13T10:54:48Z), today's share used unknown, last state change 2026-12-13T10:54:48Z
+## S5 report run 3 days later with no new Jev call
+jev-quota-guard: ok: 5-hour 80% left, weekly 95.5% left, today used 0% of 19.1%
+  guard check exit=0
+  report: Jev quota guard: ok, 5-hour 80% left, weekly 95.5% left (read 2026-12-13T10:54:48Z), today's share used 0% of 19.1%, last state change 2026-12-13T10:54:48Z
+  later:  Jev quota guard: ok, 5-hour 80% left, weekly 95.5% left (read 2026-12-13T10:54:48Z), today's share used unknown, last state change 2026-12-13T10:54:48Z
+## S6 report is read-only: no quota check, records untouched (cache expired)
+  report: Jev quota guard: ok, 5-hour 80% left, weekly 95.5% left (read 2026-12-13T10:54:48Z), today's share used 0% of 19.1%, last state change 2026-12-13T10:54:48Z
+  quota-axi calls before/after:        8 /        8
+  state files unchanged
+## S7 damaged records
+ partial log tail:
+  report: Jev quota guard: ok, 5-hour 80% left, weekly 95.5% left (read 2026-12-13T10:54:48Z), today's share used 0% of 19.1%, last state change unknown
+ empty log:
+  report: Jev quota guard: ok, 5-hour 80% left, weekly 95.5% left (read 2026-12-13T10:54:48Z), today's share used 0% of 19.1%, last state change unknown
+ truncated cache:
+  report: Jev quota guard: ok, 5-hour unknown left, weekly unknown left (read unknown), today's share used unknown, last state change 2026-12-13T10:54:48Z
+ cache wrong shape:
+  report: Jev quota guard: ok, 5-hour unknown left, weekly unknown left (read unknown), today's share used unknown, last state change 2026-12-13T10:54:48Z
+ unknown state name:
+  report: Jev quota guard: no data
+ garbage state:
+  report: Jev quota guard: no data
+  snapshot exit=0
