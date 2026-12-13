@@ -1628,6 +1628,12 @@ Only the file's presence is read, so its contents are ignored; remove it to retu
 
 The skill text owns the marker spelling, the tick order, and the reinforcement rule.
 
+## Claim guards
+
+A Claude primary's Stop hook, `bin/fm-claim-guard.sh stop-hook`, blocks a final message that names a pull request with no fresh live read, or that offers a merge of a user-visible change whose screenshots were not reviewed at its current head.
+`bin/fm-claim-guard.sh`'s header and `--help` own the commands, the freshness window, and the hook's scope.
+It covers the Claude primary only; other primary harnesses have no such block.
+
 ## Stow guard (config/stow-guard)
 
 `config/stow-guard` is an optional local, gitignored file that asks a Claude primary to run `/stow` while there is still room before context compaction.
@@ -4302,6 +4308,10 @@ The daily fleet report carries the same records as one line, from `bin/fm-bearin
 `bin/fm-heavy-slot.sh` is one machine-wide queue for heavy local jobs (Godot, xcodebuild, an emulator or simulator, gradle, remotion); every home on the machine shares it, and the optional local, gitignored `config/heavy-slot` sets its policy.
 Without the file the pool allows three jobs in total, at most one job of an iPhone-simulator kind (`xcodebuild`, `xctest`, `simulator`, `ios-simulator`), and at most one of an Android-emulator kind (`emulator`, `android-emulator`).
 Any other kind, such as `godot`, `gradle` or `remotion`, shares only the total, so a game test and an Android build run beside an iPhone run.
+It also refuses (exit 73) a job whose expected disk use would not leave 10 GB free on the home volume or the working directory's volume.
+A job that fits alone but not beside the running jobs' expected use waits for them instead.
+The built-in expected use is 8 GB for `xcodebuild` and `xctest`, 5 for `gradle` and an Android emulator, 4 for an iPhone simulator, 3 for `remotion`, and 2 for any other kind; the disk cleanup's own `hygiene` kind is never checked.
+These are estimates to tune with `use` lines.
 
 ```
 capacity 3
@@ -4310,11 +4320,14 @@ limit emulator 1 emulator android-emulator
 warn 45m
 warn gradle 30m
 warn remotion off
+min-free-gb 10
+use xcodebuild 12
 ```
 
 Fields: `capacity <n>` is the total number of jobs.
 `limit <name> <max> <kind>...` caps the jobs whose kind is listed, together, and replaces a built-in limit of the same name or adds a new one.
 `warn <duration>` sets the long-hold age for every kind (default 45 minutes) and `warn <kind> <duration>` one kind's; `off` disables it.
+`min-free-gb <n>` sets the disk floor (`0` turns the check off, as does `FM_HEAVY_SLOT_MIN_FREE_GB=0`) and `use <kind> <gb>` one kind's expected disk use.
 Lines are whitespace separated and `#` starts a comment.
 `FM_HEAVY_SLOT_CAPACITY` overrides the total and keeps working, so `1` restores one job at a time.
 The file is read from `FM_CONFIG_OVERRIDE`, else `$FM_HOME/config`, else the code checkout's `config/`.

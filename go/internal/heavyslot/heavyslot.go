@@ -22,6 +22,10 @@ import (
 // ErrTimeout is returned by Acquire when the wait budget ran out.
 var ErrTimeout = errors.New("heavyslot: timed out waiting for a heavy slot")
 
+// ErrDisk is returned by Acquire when the job would not leave the configured
+// disk space free.
+var ErrDisk = errors.New("heavyslot: refused for low disk")
+
 // Entry is one holder or waiter.
 type Entry struct {
 	ID    string `json:"id"`
@@ -45,6 +49,8 @@ type Lock struct {
 	Poll  time.Duration
 	Alive func(pid int) bool
 	Now   func() time.Time
+	// Free reports the free GB on the volumes a job writes to.
+	Free func() (int, error)
 }
 
 // New returns a Lock with a plain capacity and no per-kind limits or warnings.
@@ -60,7 +66,7 @@ func NewWithConfig(dir string, cfg Config) *Lock {
 	if cfg.Capacity < 1 {
 		cfg.Capacity = 1
 	}
-	return &Lock{Dir: dir, Cfg: cfg, Poll: 500 * time.Millisecond, Alive: ProcessAlive, Now: time.Now}
+	return &Lock{Dir: dir, Cfg: cfg, Poll: 500 * time.Millisecond, Alive: ProcessAlive, Now: time.Now, Free: FreeGB}
 }
 
 // ProcessAlive reports whether pid names a live process.
@@ -150,11 +156,62 @@ func indexOf(es []Entry, id string) int {
 // limit and the total have room, so it is never starved.
 func (l *Lock) firstAdmissible(s *State) int {
 	for i, w := range s.Queue {
-		if l.Cfg.Admissible(s.Holders, w.Kind) {
+		if l.Cfg.Admissible(s.Holders, w.Kind) && l.roomBeside(s.Holders, w.Kind) {
 			return i
 		}
 	}
 	return -1
+}
+
+// FreeGB is the smaller free space of the home volume, where build caches go,
+// and the working directory's volume.
+func FreeGB() (int, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return 0, err
+	}
+	free := -1
+	for _, dir := range []string{home, "."} {
+		var st syscall.Statfs_t
+		if err := syscall.Statfs(dir, &st); err != nil {
+			return 0, fmt.Errorf("cannot read free disk at %s: %w", dir, err)
+		}
+		if n := int(uint64(st.Bavail) * uint64(st.Bsize) >> 30); free < 0 || n < free {
+			free = n
+		}
+	}
+	return free, nil
+}
+
+// diskRefusal is the error for a job that would not leave the floor free even
+// with nothing else running.
+func (l *Lock) diskRefusal(kind string) error {
+	use := l.Cfg.UseFor(kind)
+	if l.Cfg.MinFreeGB <= 0 || use <= 0 {
+		return nil
+	}
+	free, err := l.Free()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrDisk, err)
+	}
+	if free-use < l.Cfg.MinFreeGB {
+		return fmt.Errorf("%w: %s is expected to use %d GB and %d GB is free; %d GB must stay free", ErrDisk, kind, use, free, l.Cfg.MinFreeGB)
+	}
+	return nil
+}
+
+// roomBeside also counts what the running holders are still expected to write,
+// so a job that fits alone waits for them instead of being refused.
+func (l *Lock) roomBeside(holders []Entry, kind string) bool {
+	use := l.Cfg.UseFor(kind)
+	if l.Cfg.MinFreeGB <= 0 || use <= 0 {
+		return true
+	}
+	for _, h := range holders {
+		use += l.Cfg.UseFor(h.Kind)
+	}
+	free, err := l.Free()
+	return err == nil && free-use >= l.Cfg.MinFreeGB
 }
 
 // Acquire waits in FIFO order for a slot. waiterPID is the calling process
@@ -170,6 +227,10 @@ func (l *Lock) Acquire(ctx context.Context, kind string, waiterPID, holderPID in
 	}
 	var got *Entry
 	for {
+		if err := l.diskRefusal(kind); err != nil {
+			l.dequeue(id)
+			return Entry{}, err
+		}
 		_, err := l.withState(func(s *State) {
 			if indexOf(s.Queue, id) < 0 {
 				s.Queue = append(s.Queue, Entry{ID: id, Kind: kind, PID: waiterPID, Since: l.Now().Unix()})

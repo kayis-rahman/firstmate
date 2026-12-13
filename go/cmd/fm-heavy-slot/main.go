@@ -30,7 +30,9 @@ const usage = `Usage:
 One machine-wide queue for heavy jobs (godot, xcodebuild, emulator, gradle,
 remotion, ...). Waiters are served first come, first served within the total
 capacity and each per-resource limit; a waiter held back only by its own limit
-lets other kinds pass. A holder or waiter whose process died is dropped
+lets other kinds pass. A job whose expected disk use would not leave
+min-free-gb (default 10) free is refused with exit 73; one that fits only after
+the running jobs finish waits. A holder or waiter whose process died is dropped
 automatically.
 run     waits, runs the command holding the slot, releases on exit (preferred).
 acquire waits, prints a release token; the slot is held until release or until
@@ -42,7 +44,9 @@ launcher writes <state dir>/heavy-slot, a stable machine-wide entry for commands
 --timeout D  give up after D (e.g. 90s, 45m); exit 75. Default: wait forever.
 Policy: config/heavy-slot (docs/configuration.md "Heavy-job pool"); a malformed
 file exits 2. Env: FM_HEAVY_SLOT_DIR (state dir), FM_HEAVY_SLOT_CAPACITY
-(total capacity, overrides the file), FM_CONFIG_OVERRIDE / FM_HOME (config home).
+(total capacity, overrides the file), FM_HEAVY_SLOT_MIN_FREE_GB (disk floor,
+overrides the file; 0 turns the check off), FM_CONFIG_OVERRIDE / FM_HOME
+(config home).
 `
 
 func stateDir() string {
@@ -79,6 +83,13 @@ func loadConfig() (heavyslot.Config, error) {
 			return c, fmt.Errorf("FM_HEAVY_SLOT_CAPACITY=%q must be a whole number of at least 1", v)
 		}
 		c.Capacity = n
+	}
+	if v := os.Getenv("FM_HEAVY_SLOT_MIN_FREE_GB"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return c, fmt.Errorf("FM_HEAVY_SLOT_MIN_FREE_GB=%q must be a whole number of at least 0", v)
+		}
+		c.MinFreeGB = n
 	}
 	return c, nil
 }
@@ -223,6 +234,9 @@ func runCmd(cmd string, o opts, l *heavyslot.Lock) int {
 		}
 		now := time.Now().Unix()
 		fmt.Printf("capacity=%d holders=%d waiting=%d\n", l.Cfg.Capacity, len(s.Holders), len(s.Queue))
+		if free, err := l.Free(); err == nil {
+			fmt.Printf("disk free=%dGB keep=%dGB\n", free, l.Cfg.MinFreeGB)
+		}
 		for _, lim := range l.Cfg.Limits {
 			fmt.Printf("limit %s=%d/%d kinds=%s\n", lim.Name, lim.Used(s.Holders), lim.Max, strings.Join(lim.Kinds, ","))
 		}
@@ -300,6 +314,9 @@ func writeLauncher(dir string) (string, error) {
 func acquireFail(err error) int {
 	if errors.Is(err, heavyslot.ErrTimeout) {
 		return fail(75, "%v", err)
+	}
+	if errors.Is(err, heavyslot.ErrDisk) {
+		return fail(73, "%v", err)
 	}
 	if errors.Is(err, context.Canceled) {
 		return fail(130, "interrupted while waiting")

@@ -12,9 +12,11 @@
 # One machine-wide queue: waiters are served in arrival order within the total
 # capacity and each per-resource limit (docs/configuration.md "Heavy-job pool"),
 # and a holder or waiter whose process died is dropped automatically. Exit 75 on
-# --timeout, 2 on a malformed config/heavy-slot.
+# --timeout, 2 on a malformed config/heavy-slot, 73 when the job's expected disk
+# use would not leave the floor free (default 10 GB).
 # Env: FM_HEAVY_SLOT_DIR (default ~/.cache/firstmate/heavy-slot),
-# FM_HEAVY_SLOT_CAPACITY (total capacity; overrides config/heavy-slot, default 3).
+# FM_HEAVY_SLOT_CAPACITY (total capacity; overrides config/heavy-slot, default 3),
+# FM_HEAVY_SLOT_MIN_FREE_GB (disk floor; 0 turns the check off).
 # The logic is Go (go/internal/heavyslot);
 # this entry point builds bin/go-pilot/heavy-slot on first use or after a
 # source change, then execs it.
