@@ -510,6 +510,15 @@ case "$SECONDMATE_LIVENESS_SECS" in ''|*[!0-9]*|0) SECONDMATE_LIVENESS_SECS=60 ;
 # cannot stall the poll or its liveness beacon.
 PROCEVENT_RECONCILE_SECS=${FM_PROCEVENT_RECONCILE_SECS:-}
 case "$PROCEVENT_RECONCILE_SECS" in ''|*[!0-9]*|0) PROCEVENT_RECONCILE_SECS=60 ;; esac
+# Cadence of the unanswered macOS privacy-prompt probe (bin/fm-tcc-prompt.sh),
+# deliberately far shorter than CHECK_INTERVAL: a prompt left up with the
+# display off can wedge the GUI session within minutes. A prompt must be at
+# least TCC_PROMPT_MIN_AGE seconds old to alert, so the alert lands within
+# about a minute of the prompt appearing.
+TCC_PROMPT_SECS=${FM_TCC_PROMPT_SECS:-}
+case "$TCC_PROMPT_SECS" in ''|*[!0-9]*|0) TCC_PROMPT_SECS=30 ;; esac
+TCC_PROMPT_MIN_AGE=${FM_TCC_PROMPT_MIN_AGE:-}
+case "$TCC_PROMPT_MIN_AGE" in ''|*[!0-9]*) TCC_PROMPT_MIN_AGE=30 ;; esac
 # Per-relaunch wall-clock bound, so a wedged spawn cannot stall the poll.
 SECONDMATE_LIVENESS_TIMEOUT=${FM_SECONDMATE_LIVENESS_TIMEOUT:-}
 case "$SECONDMATE_LIVENESS_TIMEOUT" in ''|*[!0-9]*|0) SECONDMATE_LIVENESS_TIMEOUT=120 ;; esac
@@ -1369,6 +1378,20 @@ EOF
 # budget. The per-mate liveness lock serializes this tick against a concurrent
 # session-start sweep, so neither side can kill or re-probe an endpoint the
 # other is mid-relaunch on.
+# Raise one check wake when a macOS privacy prompt has sat unanswered; the
+# helper owns detection and its once-per-prompt de-dupe record. Never fails the
+# cycle: a missing helper or non-macOS host is silence.
+tcc_prompt_tick() {
+  local tick_marker="$STATE/.tcc-prompt-tick" out ps_args=()
+  [ "$(age_of "$tick_marker")" -ge "$TCC_PROMPT_SECS" ] || return 0
+  touch "$tick_marker" || return 0
+  [ -z "${FM_TCC_PROMPT_PS_FILE:-}" ] || ps_args=(--ps-file "$FM_TCC_PROMPT_PS_FILE")
+  out=$(fm_run_timed "$CHECK_TIMEOUT" "$SCRIPT_DIR/fm-tcc-prompt.sh" check \
+    --state "$STATE" --min-age "$TCC_PROMPT_MIN_AGE" ${ps_args[@]+"${ps_args[@]}"} 2>/dev/null) || return 0
+  out=$(printf '%s' "$out" | head -n 1 | fm_wake_clean_field)
+  [ -z "$out" ] || wake "check: tcc-prompt: $out"
+}
+
 secondmate_liveness_tick() {
   local tick_marker="$STATE/.secondmate-liveness-tick"
   [ "$(age_of "$tick_marker")" -ge "$SECONDMATE_LIVENESS_SECS" ] || return 0
@@ -5010,6 +5033,9 @@ while :; do
     echo "watcher: secondmate liveness check failed" >&2
     exit 1
   }
+
+  watcher_checkpoint
+  tcc_prompt_tick
 
   # A live secondmate endpoint does not prove that its own wake loop is alive.
   # Observe the foreign queue before the rest of this cycle so an aged row wakes
