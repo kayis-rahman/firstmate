@@ -433,6 +433,7 @@ Upstream's new harness (`abacusai`) and `bin/fm-progress-sweep.sh` have no Go tw
 | bin/fm-push-transition-lib.sh | 188 | sourced | library | shell |
 | bin/fm-quota-axi-lib.sh | 189 | sourced | library | shell |
 | bin/fm-quota-choose.sh | 402 | executed | helper | shell |
+| bin/fm-reboot-recovery.sh | 14 | executed | helper | go-native (exec wrapper) |
 | bin/fm-record-export.sh | 84 | executed | helper | shell |
 | bin/fm-record-hygiene-lib.sh | 117 | sourced | library | shell |
 | bin/fm-remote-delta-read.sh | 231 | executed | later-ops | shell |

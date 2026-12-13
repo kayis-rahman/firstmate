@@ -1017,6 +1017,19 @@ for meta in "$STATE"/*.meta; do
 done
 [ "$META_FOUND" -eq 1 ] || printf '(none)\n'
 
+# Reboot recovery: only the lock holder records the boot time, and the list
+# prints only while a detected restart is still pending (bin/fm-reboot-recovery.sh).
+if [ "$READ_ONLY" -eq 0 ]; then
+  REBOOT_OUT=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-reboot-recovery.sh" detect 2>/dev/null) || REBOOT_OUT=
+  if [ -n "$REBOOT_OUT" ] || [ -e "$STATE/.reboot-recovery" ]; then
+    REBOOT_LIST=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-reboot-recovery.sh" list 2>/dev/null) || REBOOT_LIST=
+    subsection "Reboot recovery"
+    printf 'The host restarted since the last session. Workers whose endpoints died:\n%s\n' "${REBOOT_LIST:-(none)}"
+    printf 'To relaunch every "relaunch" row with one shared note: FM_HOME=%s bin/fm-reboot-recovery.sh relaunch --note "<note>"\n' "$FM_HOME"
+    printf 'A "skip" row is not a recovery case; see stuck-crewmate-recovery.\n'
+  fi
+fi
+
 subsection "Orphan status logs (state/*.status without matching .meta)"
 [ "$REEMIT" -eq 0 ] || printf 'Only ids are reprinted in a context re-emit; each log is %s/<id>.status.\n' "$STATE"
 ORPHAN_STATUS_FOUND=0
